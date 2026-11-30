@@ -43,6 +43,7 @@
   <div class="nav-group-label">Your team</div>
   <a href="08_client_home.html" class="active"><span class="ic">🏠</span> Home</a>
   <a href="#coverage"><span class="ic">🟢</span> Who's on now</a>
+  <a href="#timesheets"><span class="ic">🕒</span> Timesheets</a>
   <a href="09_roster.html"><span class="ic">🗓️</span> Roster</a>
   <a href="performance.html"><span class="ic">📊</span> Performance</a>
   <a href="#board"><span class="ic">👥</span> My VAs</a>
@@ -74,6 +75,15 @@
   <div class="wrap">
     <div class="section-h" id="coverage">Coverage <span>who is on the phones</span></div>
     <div id="coverage-panel"><div class="panel" style="padding:26px;color:var(--grey)">Loading…</div></div>
+
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:34px 0 16px">
+      <div class="section-h" id="timesheets" style="margin:0">Timesheets <span>every shift, clock on to clock off</span></div>
+      <div class="tabs" id="ts-tabs">
+        <button class="on dental" data-wk="0">This week</button>
+        <button data-wk="-1">Last week</button>
+      </div>
+    </div>
+    <div id="ts-panel"><div class="panel" style="padding:26px;color:var(--grey)">Loading…</div></div>
 
     <div id="board-cards">
       <div class="panel" style="padding:26px;color:var(--grey);margin-top:20px">Loading your team…</div>
@@ -107,7 +117,10 @@
   if (!s) return;
 
   // greeting + client name
-  const first = (s.name || '').replace(/\s*\(.*\)$/, '').split(' ')[0];
+  const nameWords = (s.name || '').replace(/\s*\(.*\)$/, '').split(' ');
+  // "Dr Ben" reads right; "Hi Dr" does not.
+  const first = /^(dr|doctor)\.?$/i.test(nameWords[0]) && nameWords[1]
+    ? nameWords[0] + ' ' + nameWords[1] : nameWords[0];
   document.getElementById('hero-name').textContent = 'Hi ' + first + ' 👋';
   const { data: client } = await sb.from('clients').select('name,vertical').eq('id', s.client_id).maybeSingle();
   if (client) document.getElementById('client-name').textContent = client.name;
@@ -184,6 +197,64 @@
       +   '</div>'
       + '</div></div>';
   }
+
+  // ── timesheets: every shift per VA, this week or last ───────────────────
+  // Plain rows a clinic owner can read at a glance: day, start to finish,
+  // hours, and whether Ericka has signed the shift off.
+  let tsWeek = 0;
+  async function renderTimesheets() {
+    const el = document.getElementById('ts-panel');
+    if (!board.length) { el.innerHTML = ''; return; }
+    const start = ericka.weekStart();
+    start.setDate(start.getDate() + tsWeek * 7);
+    const end = new Date(start); end.setDate(end.getDate() + 7);
+    let shiftsBy;
+    try {
+      shiftsBy = await ericka.shiftsInRange(board.map(v => v.id), start.toISOString(), end.toISOString());
+    } catch (e) {
+      el.innerHTML = '<div class="panel" style="padding:26px;color:var(--danger)">Could not load timesheets.</div>';
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const dayLbl = d => new Date(d).toLocaleDateString('en-AU', {weekday:'short', day:'numeric', month:'short'});
+    const status = sh => !sh.clock_out
+      ? (ericka.isLiveShift(sh) ? '<span class="chip chip-ok">On now</span>' : '<span class="chip chip-open">No clock off</span>')
+      : (sh.status === 'approved' ? '<span class="chip chip-ok">✓ Approved</span>'
+                                  : '<span class="chip chip-open">Awaiting approval</span>');
+    const rangeLbl = start.toLocaleDateString('en-AU', {day:'numeric', month:'short'}) + ' to '
+      + new Date(end - 864e5).toLocaleDateString('en-AU', {day:'numeric', month:'short'});
+
+    el.innerHTML = '<div style="font-size:12px;color:var(--grey);margin:-6px 0 12px">' + rangeLbl
+      + ' · times in your local time · only approved shifts are invoiced</div>'
+      + '<div class="cards c2">' + board.map(function (va) {
+        const list = shiftsBy.get(va.id) || [];
+        const total = list.reduce((t, sh) => t + ericka.shiftHours(sh, nowIso), 0);
+        const rows = list.length ? list.map(function (sh) {
+          return '<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:13px;flex-wrap:wrap">'
+            + '<b style="width:92px">' + dayLbl(sh.clock_in) + '</b>'
+            + '<span style="flex:1;min-width:120px;color:var(--grey)">' + time(sh.clock_in) + ' to '
+              + (sh.clock_out ? time(sh.clock_out) : 'now') + '</span>'
+            + '<b style="width:48px;text-align:right">' + ericka.shiftHours(sh, nowIso).toFixed(1) + ' h</b>'
+            + status(sh) + '</div>';
+        }).join('') : '<div style="font-size:13px;color:var(--grey);padding:10px 0;border-top:1px solid var(--line)">No shifts this week.</div>';
+        return '<div class="panel" style="padding:20px 22px">'
+          + '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px">'
+          +   '<b style="font-size:15px">' + esc(va.name) + '</b>'
+          +   '<span style="font-size:12px;color:var(--grey)">' + list.length + ' shift' + (list.length === 1 ? '' : 's') + '</span></div>'
+          + rows
+          + '<div style="display:flex;justify-content:space-between;font-size:14px;padding-top:10px;border-top:2px solid var(--line)">'
+          +   '<b>Total</b><b>' + total.toFixed(1) + ' h' + (va.rostered ? ' <span style="color:var(--grey);font-weight:600">of ' + va.rostered.toFixed(0) + ' rostered</span>' : '') + '</b></div>'
+          + '</div>';
+      }).join('') + '</div>';
+  }
+  document.querySelectorAll('#ts-tabs button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.querySelectorAll('#ts-tabs button').forEach(x => x.classList.remove('on', 'dental'));
+      b.classList.add('on', 'dental');
+      tsWeek = Number(b.dataset.wk);
+      renderTimesheets();
+    });
+  });
 
   // ── one VA card ─────────────────────────────────────────────────────────
   function miniBar(label, done, total, cls) {
@@ -400,6 +471,7 @@
 
   renderHero();
   renderCoverage();
+  renderTimesheets();
   renderBoard();
   wireCards();
   document.getElementById('va-modal').addEventListener('click', function (e) {

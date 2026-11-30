@@ -55,15 +55,16 @@
   // the team's list. ?demo=1 brings them back for Grace to present from.
   const showDemo = new URLSearchParams(location.search).get('demo') === '1';
   const sel = document.getElementById('name');
-  let q = sb.from('users').select('name,is_demo').order('name');
-  if (!showDemo) q = q.eq('active', true).eq('is_demo', false);
+  // Demo mode lists ONLY the demo accounts: Grace presents it to prospective
+  // clients, who must never see real staff or real clients in the dropdown.
+  let q = sb.from('users').select('name,is_demo').eq('active', true).order('name');
+  q = showDemo ? q.eq('is_demo', true) : q.eq('is_demo', false);
   const { data: users, error } = await q;
   if (!error && users) {
     users.forEach(function (u) {
       const o = document.createElement('option');
       o.value = u.name;
-      // Only in demo mode is the distinction worth drawing, and then it matters.
-      o.textContent = showDemo && u.is_demo ? u.name + '  ·  demo' : u.name;
+      o.textContent = u.name;
       sel.appendChild(o);
     });
   }

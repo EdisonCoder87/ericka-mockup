@@ -156,10 +156,12 @@
   async function load() {
     let q = sb.from('users')
       .select('id,name,site,vertical,client_id,rostered_hours,role,is_operator')
-      .eq('active', true).eq('is_demo', false)
+      .eq('active', true)
       .or('role.eq.va,is_operator.eq.true');
-    // A client owner only ever sees their own people.
+    // A client owner only ever sees their own people (a demo owner sees their
+    // demo team); everyone else never sees demo accounts.
     if (s.role === 'client_admin') q = q.eq('client_id', s.client_id);
+    else q = q.eq('is_demo', false);
     const { data, error } = await q.order('site').order('name');
     if (error) { document.getElementById('grid').innerHTML =
       '<div style="padding:26px;color:var(--danger)">Could not load the team: ' + esc(error.message) + '</div>'; return; }
