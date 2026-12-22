@@ -1,8 +1,9 @@
 /* ============================================================================
    Ericka Portal — shared front-end logic (login, session, data helpers)
    Talks directly to Supabase via the anon key (window.sb from config.js).
-   Isolation for the bones is enforced HERE: every client-scoped query filters
-   by the session's client_id. pay_rate is never selected by a client query.
+   Who can read what is enforced in the DATABASE (migration 27): each request
+   carries the session token and the rules there decide. Filters in this file
+   only shape what a page shows. pay_rate can never be read from here.
    ============================================================================ */
 (function () {
   // Bumped with migration 16: a session stored before it carries no
@@ -43,6 +44,37 @@
     return data;
   }
 
+  // What to tell a person when something fails.
+  function friendly(e) {
+    const m = (e && e.message) || String(e || "");
+    if (/fetch|network|abort|timed? ?out|load failed/i.test(m))
+      return "No connection to the portal. Check your internet and try again.";
+    return m;
+  }
+
+  // Ask the database who is signed in. An expired session goes back to sign in
+  // (reads just come back empty for one), and a changed role or client reloads
+  // the page with the new details.
+  async function syncSession() {
+    const s = session();
+    if (!s || !window.sb) return;
+    const { data, error } = await sb.rpc("my_session", { p_token: s.token || null });
+    if (error) return;                               // offline: leave things alone
+    const u = data && data[0];
+    if (!u) {
+      localStorage.removeItem(SESSION_KEY);
+      if (!/01_welcome\.html$/.test(location.pathname)) location.href = "01_welcome.html";
+      return;
+    }
+    const now = session();
+    if (!now || now.token !== s.token) return;       // signed out or changed meanwhile
+    if (Object.keys(u).some(k => u[k] !== now[k])) {
+      setSession(Object.assign({}, now, u));
+      if (["role","client_id","is_operator","must_change_pin","site"].some(k => u[k] !== now[k])) location.reload();
+    }
+  }
+  if (session()) syncSession().catch(() => {});
+
   // Home page for each role
   function homeFor(role) {
     if (role === "admin")        return "02_home.html";
@@ -61,6 +93,23 @@
   // Only medical client today; a clinic member belongs here. A General VA has
   // no client (client_id null) — they don't appear on any client's board.
   const SIA_MEDICAL_CLIENT_ID = "11111111-1111-1111-1111-111111111111";
+  // Ericka's own work (training, sales, admin). Set up in migration 26.
+  const ERICKA_CLIENT_ID = "e0000000-0000-0000-0000-00000000000e";
+
+  // Who a shift can be booked to. Demo clinics never appear.
+  async function realClients() {
+    const { data, error } = await sb.from("clients").select("id,name,vertical").eq("is_demo", false).order("name");
+    if (error) throw error;
+    return data || [];
+  }
+
+  // Billable rates as Map(user_id -> rate). Owners get everyone, a client gets
+  // its own people, anyone else gets an empty map.
+  async function billingRates() {
+    const out = new Map();
+    (await call("billing_rates", {}) || []).forEach(r => out.set(r.user_id, Number(r.rate || 0)));
+    return out;
+  }
 
   // A General VA (owner's own VA, no clinic) has NO KPI/performance dashboard.
   // Works for a session (role va + no client) or a board row (site tag).
@@ -118,6 +167,21 @@
     return x;
   }
   function weekStart() { return mondayOf(new Date()); }
+  // Midnight in Melbourne on a yyyy-mm-dd date, wherever the viewer is. Billing
+  // weeks and periods run on Melbourne days, and half the team is in Manila.
+  function melbMidnight(ymd) {
+    const base = Date.parse(ymd + "T00:00:00Z");
+    const eleven = new Date(base - 11 * 3.6e6);
+    const hour = new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Melbourne", hour: "2-digit", hourCycle: "h23" })
+      .format(eleven);
+    return Number(hour) === 0 ? eleven : new Date(base - 10 * 3.6e6);
+  }
+  function ymd(d) {
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  function addDays(ymdStr, n) {
+    const d = new Date(ymdStr + "T12:00:00"); d.setDate(d.getDate() + n); return ymd(d);
+  }
   function hoursBetween(a, b) {
     return (new Date(b).getTime() - new Date(a).getTime()) / 3.6e6;
   }
@@ -180,6 +244,94 @@
   async function clockOut(shiftId) {
     return await call("clock_out", { p_shift_id: shiftId });
   }
+  async function finishForgotten(shiftId, finishIso) {
+    return await call("finish_forgotten_shift", { p_shift_id: shiftId, p_finish: finishIso });
+  }
+
+  // <input type="datetime-local"> wants local wall-clock with no zone.
+  function toLocalInput(iso) {
+    const d = new Date(iso);
+    return ymd(d) + "T" + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+  function whenText(t) {
+    return new Date(t).toLocaleString("en-AU",
+      { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  }
+
+  // The one clock, shown on three pages. o = { s, head, sub, btn, box, after }.
+  // Whatever happens to the connection, the button always comes back and the
+  // person is told what the portal actually has on record.
+  function mountClock(o) {
+    const s = o.s;
+    let clients = null, busy = false, stuck = false;
+    function say(t) { o.box.querySelector(".ck-msg").textContent = t || ""; }
+    async function run(fn) {
+      if (busy) return;
+      busy = true; o.btn.disabled = true; say("");
+      let err = "";
+      try { await fn(); } catch (e) { err = friendly(e); }
+      busy = false;
+      await draw(err);
+      if (!err && o.after) o.after();
+    }
+    async function draw(note) {
+      let open;
+      try {
+        open = await openShift(s.id);
+        if (!open && isOperator(s) && !clients) clients = await realClients();
+        stuck = false;
+      } catch (e) {
+        stuck = true;
+        o.head.textContent = "Can't reach the portal";
+        o.sub.textContent = "Your clock can't be shown right now.";
+        o.box.innerHTML = '<div class="ck-msg"></div>';
+        say(friendly(e));
+        o.btn.textContent = "Try again"; o.btn.disabled = false;
+        o.btn.onclick = () => { o.btn.disabled = true; draw(); };
+        return;
+      }
+      const forgot = open && hoursBetween(open.clock_in, new Date().toISOString()) > 12;
+      o.box.innerHTML = '<div class="ck-msg"></div>';
+      if (forgot) {
+        o.head.textContent = "Did you forget to clock out?";
+        o.sub.textContent = "You've been clocked in since " + whenText(open.clock_in) + ".";
+        const id = "ck-fin";
+        const guess = new Date(new Date(open.clock_in).getTime() + 8 * 3.6e6);
+        o.box.insertAdjacentHTML("afterbegin", '<label for="' + id + '">When did you finish?</label>' +
+          '<input id="' + id + '" type="datetime-local" value="' + toLocalInput(guess) + '">');
+        o.btn.textContent = "Save finish time";
+        o.btn.onclick = () => {
+          const v = document.getElementById(id).value;
+          if (!v) { say("Enter when you finished."); return; }
+          run(() => finishForgotten(open.id, new Date(v).toISOString()));
+        };
+      } else if (open) {
+        o.head.textContent = "🟢 You're clocked in";
+        o.sub.textContent = "Since " + whenText(open.clock_in);
+        o.btn.textContent = "■ Clock out";
+        o.btn.onclick = () => run(() => clockOut(open.id));
+      } else {
+        o.head.textContent = "⚪ You're not clocked in";
+        o.sub.textContent = "Ready to start your shift?";
+        if (clients) {
+          const list = clients.slice();
+          o.box.insertAdjacentHTML("afterbegin", '<label for="ck-for">This shift is for</label><select id="ck-for">' +
+            list.map(c => '<option value="' + c.id + '"' + (c.id === s.client_id ? " selected" : "") + ">" +
+              c.name.replace(/[&<>"]/g, "") + "</option>").join("") + "</select>");
+        }
+        o.btn.textContent = "▶ Clock in";
+        o.btn.onclick = () => {
+          const pick = document.getElementById("ck-for");
+          run(() => clockIn(s.id, pick ? pick.value : s.client_id));
+        };
+      }
+      say(note);
+      o.btn.disabled = false;
+      if (o.state) o.state(open);
+    }
+    window.addEventListener("online", () => { if (stuck && !busy) draw(); });
+    return draw();
+  }
   // All shifts for a VA this week (most recent first).
   async function weekShifts(vaId) {
     return (await weekShiftsForMany([vaId])).get(vaId) || [];
@@ -190,7 +342,7 @@
     vaIds.forEach(id => out.set(id, []));
     if (!vaIds.length) return out;
     const { data, error } = await sb.from("timesheets")
-      .select("*").in("va_id", vaIds)
+      .select("*").in("va_id", vaIds).neq("status", "dismissed")
       .gte("clock_in", weekStart().toISOString())
       .order("clock_in", { ascending: false });
     if (error) throw error;
@@ -410,7 +562,8 @@
       notes: p.notes || null, updated_by: p.by || null,
       updated_at: new Date().toISOString()
     };
-    PROD_FIELDS.forEach(f => { row[f] = p[f] || 0; });
+    // Left blank stays blank. A zero says "we counted and it was none".
+    PROD_FIELDS.forEach(f => { row[f] = p[f] == null || isNaN(p[f]) ? null : p[f]; });
     // Conflict on the week, not its label: a label is display text and can be
     // re-typed, which would otherwise create a second row for the same week.
     await call("save_productivity", { p_row: row });
@@ -514,16 +667,17 @@
     p = p || {};
     const set = metricSet(vertical);
     const parts = [];
-    let total = 0;
+    let total = 0, known = false;                    // known = at least one figure was entered
     set.groups.forEach(function (g) {
       if (!g.rev) return;
+      if (p[g.rev.from] != null) known = true;
       const amt = g.rev.entered
         ? Number(p[g.rev.from] || 0)
         : Number(p[g.rev.from] || 0) * Number(rates[g.rev.rate] || 0);
       parts.push({ group: g.name, amount: amt });
       total += amt;
     });
-    return { parts: parts, total: total, byGroup: function (n) {
+    return { parts: parts, total: total, known: known, byGroup: function (n) {
       const f = parts.find(x => x.group === n); return f ? f.amount : 0; } };
   }
 
@@ -533,14 +687,14 @@
     // calls_missed is null on any week entered before it existed. A missing
     // value is NOT zero — reporting 100% off a blank would fabricate the most
     // credible number on the page.
-    if (!p || p.calls_missed == null) return null;
+    if (!p || p.calls_missed == null || p.calls_inbound == null) return null;
     const ans = Number(p.calls_inbound || 0), miss = Number(p.calls_missed);
     if (!ans && !miss) return null;
     return ans / (ans + miss);
   }
   // Total appointments booked, per the vertical's definition of "booked".
   function bookedTotal(p, vertical) {
-    if (!p) return 0;
+    if (!p || metricSet(vertical).booked.every(k => p[k] == null)) return null;   // nothing entered
     return metricSet(vertical).booked.reduce((t, k) => t + Number(p[k] || 0), 0);
   }
   // Week-on-week change, as a signed fraction. null when there's nothing to
@@ -601,15 +755,17 @@
       tAll += r.d.total;
       set.groups.forEach(g => { if (g.rev) totRev[g.name] += r.d.byGroup(g.name); });
       const cells = cols.map(function (c) {
-        if (c.type === "rev") return '<td style="' + rev + '">' + money(r.d.byGroup(c.g.name)) + "</td>";
-        const raw = Number(p[c.f.k] || 0);
+        if (c.type === "rev") return '<td style="' + rev + '">' +
+          (p[c.g.rev.from] == null ? "–" : money(r.d.byGroup(c.g.name))) + "</td>";
+        if (p[c.f.k] == null) return '<td style="color:var(--grey)">–</td>';   // not entered, not zero
+        const raw = Number(p[c.f.k]);
         tot[c.f.k] += raw;
         const shown = c.f.money ? money(raw) : raw;
         const sub = c.f.pctOf
-          ? ' <span style="color:var(--grey);font-size:11px">' + pct(raw, p[c.f.pctOf]) + "</span>" : "";
+          ? ' <span style="color:var(--grey);font-size:11px">' + pct(raw, Number(p[c.f.pctOf] || 0)) + "</span>" : "";
         return "<td>" + shown + sub + "</td>";
       }).join("");
-      return "<tr>" + who + cells + '<td style="' + rev + ';font-weight:700">' + money(r.d.total) + "</td></tr>";
+      return "<tr>" + who + cells + '<td style="' + rev + ';font-weight:700">' + (r.d.known ? money(r.d.total) : "–") + "</td></tr>";
     }).join("");
 
     const totalRow = counted
@@ -655,7 +811,7 @@
   async function clientBoard(clientId, periodStart) {
     const { data: vas, error: e1 } = await sb.from("users")
       // note: pay_rate NOT selected. rostered_hours is not pay data.
-      .select("id,name,vertical,billable_rate,site,rostered_hours,role,is_operator")
+      .select("id,name,vertical,site,rostered_hours,role,is_operator")
       .eq("client_id", clientId).eq("active", true)
       // a VA, or a manager who holds a seat here — both bill, both show
       .or("role.eq.va,is_operator.eq.true")
@@ -668,8 +824,8 @@
     for (const v of verticals) modsByVertical[v] = await modulesFor(v);
 
     const ids = vas.map(v => v.id);
-    const [progressAll, shiftsAll, historyAll] = await Promise.all([
-      progressRowsForMany(ids), weekShiftsForMany(ids), productivityHistoryForMany(ids)
+    const [progressAll, shiftsAll, historyAll, rates] = await Promise.all([
+      progressRowsForMany(ids), weekShiftsForMany(ids), productivityHistoryForMany(ids), billingRates()
     ]);
 
     const out = [];
@@ -677,8 +833,9 @@
       const mods    = modsByVertical[va.vertical] || [];
       const rows    = progressAll.get(va.id) || new Map();
       const doneSet = new Set(rows.keys());
-      const shifts  = shiftsAll.get(va.id) || [];
-      const billableHours = sumHours(shifts);          // closed shifts only
+      // Only the shifts worked for THIS client, whatever else the person did.
+      const shifts  = (shiftsAll.get(va.id) || []).filter(x => x.client_id === clientId);
+      const billableHours = sumHours(shifts.filter(x => x.status === "approved"));
       const hours   = sumHoursLive(shifts);            // includes the open one
       const history = historyAll.get(va.id) || [];
       const period  = pickPeriod(history, periodStart);
@@ -690,7 +847,8 @@
           site: va.site || "Unassigned",
           hours: hours,
           billableHours: billableHours,
-          billable: billableHours * Number(va.billable_rate || 0),
+          rate: rates.get(va.id) || 0,
+          billable: billableHours * (rates.get(va.id) || 0),
           rostered: Number(va.rostered_hours || 0),
           pace: paceFor(hours, va.rostered_hours),
           byDay: hoursByDay(shifts),
@@ -937,7 +1095,7 @@
     (vaIds || []).forEach(id => out.set(id, []));
     if (!vaIds || !vaIds.length) return out;
     const { data, error } = await sb.from("timesheets")
-      .select("*").in("va_id", vaIds)
+      .select("*").in("va_id", vaIds).neq("status", "dismissed")
       .gte("clock_in", startIso).lt("clock_in", endIso)
       .order("clock_in");
     if (error) throw error;
@@ -958,7 +1116,7 @@
   // Correct a shift's times — the forgotten clock-out. Stamps who changed it
   // and when, and drops the shift back to pending: an edited shift has to be
   // approved again, so a correction can never slip through already signed off.
-  async function editShift(shiftId, clockInIso, clockOutIso, editorId, note) {
+  async function editShift(shiftId, clockInIso, clockOutIso, clientId, note) {
     if (!clockInIso) throw new Error("A shift needs a start time.");
     if (clockOutIso && new Date(clockOutIso) <= new Date(clockInIso)) {
       throw new Error("Clock out has to be after clock in.");
@@ -966,10 +1124,35 @@
     if (clockOutIso && hoursBetween(clockInIso, clockOutIso) > 16) {
       throw new Error("That shift is over 16 hours — check the date on the times.");
     }
+    if (String(note || "").trim().length < 5) throw new Error("Say why you are changing it.");
     await call("edit_shift", {
       p_shift_id: shiftId, p_clock_in: clockInIso,
-      p_clock_out: clockOutIso || null, p_note: note || null
+      p_clock_out: clockOutIso || null, p_note: note, p_client_id: clientId || null
     });
+  }
+  // A clock record that was never real work. Kept on file, stops counting.
+  async function dismissShift(shiftId, reason) {
+    await call("dismiss_shift", { p_shift_id: shiftId, p_reason: reason });
+  }
+  // Rostered days nobody clocked but that were agreed (standby, paid notice).
+  // Returns how many days were added.
+  async function addAgreedHours(a) {
+    return Number(await call("add_agreed_hours", {
+      p_va_id: a.vaId, p_from: a.from, p_to: a.to, p_client_id: a.clientId || null, p_reason: a.reason
+    }) || 0);
+  }
+  // Every finished shift still waiting for a signature, any week, oldest first.
+  async function waitingShifts() {
+    const { data: people, error: e1 } = await sb.from("users")
+      .select("id,name,manager_id").eq("is_demo", false);
+    if (e1) throw e1;
+    const who = new Map((people || []).map(p => [p.id, p]));
+    const { data, error } = await sb.from("timesheets")
+      .select("id,va_id,clock_in,clock_out").eq("status", "pending")
+      .not("clock_out", "is", null).order("clock_in").limit(1000);
+    if (error) throw error;
+    return (data || []).filter(x => who.has(x.va_id))
+      .map(x => Object.assign(x, { name: who.get(x.va_id).name, manager_id: who.get(x.va_id).manager_id }));
   }
 
   /* ---- authorisation for hours above the roster ------------------------- */
@@ -1044,44 +1227,80 @@
   }
 
   /* ---- pay-cycle export -------------------------------------------------- */
-  // One row per member for a date range: approved hours (what we bill and pay),
-  // pending hours (what is still waiting on a manager) and the money.
-  // Deliberately splits the two — billing an unapproved hour is the whole thing
-  // the approval step exists to prevent.
-  async function payCycle(clientId, startDate, endDate) {
-    let q = sb.from("users")
-      .select("id,name,site,billable_rate,rostered_hours,role,is_operator,client_id")
-      .eq("active", true).eq("is_demo", false)
-      .or("role.eq.va,is_operator.eq.true");
-    if (clientId) q = q.eq("client_id", clientId);
-    const { data: people, error } = await q.order("site").order("name");
+  // One row per person PER CLIENT for a date range, from the client on each shift
+  // (a manager can work for two in one week). Someone who has since left still
+  // shows if they worked in the period. Approved hours are split into what is
+  // still to invoice and what is already locked on an invoice.
+  async function payCycle(startDate, endDate) {
+    const [{ data: people, error }, rates] = await Promise.all([
+      sb.from("users").select("id,name,site,role,is_operator,client_id,active").eq("is_demo", false)
+        .order("site").order("name"),
+      billingRates()
+    ]);
     if (error) throw error;
-    if (!people || !people.length) return [];
+    const shiftsAll = await shiftsInRange((people || []).map(p => p.id),
+      melbMidnight(startDate).toISOString(), melbMidnight(addDays(endDate, 1)).toISOString());
 
-    const startIso = new Date(startDate + "T00:00:00").toISOString();
-    const endIso   = new Date(endDate   + "T00:00:00");
-    endIso.setDate(endIso.getDate() + 1);              // end date is inclusive
-    const shiftsAll = await shiftsInRange(people.map(p => p.id), startIso, endIso.toISOString());
+    const r2 = n => Math.round(n * 100) / 100;
+    const hrs = list => r2(list.reduce((t, s) => t + hoursBetween(s.clock_in, s.clock_out), 0));
+    const rows = [];
+    (people || []).forEach(function (p) {
+      const shifts = shiftsAll.get(p.id) || [];
+      const onSeat = p.active && (p.role === "va" || p.is_operator);
+      if (!shifts.length && !onSeat) return;
+      const forClients = [...new Set(shifts.map(x => x.client_id || null))];
+      if (!forClients.length) forClients.push(p.client_id || null);
+      forClients.forEach(function (cid) {
+        const mine     = shifts.filter(x => (x.client_id || null) === cid);
+        const closed   = mine.filter(x => x.clock_out);
+        const approved = closed.filter(x => x.status === "approved");
+        const rate     = rates.get(p.id) || 0;
+        const h        = hrs(approved.filter(x => !x.invoice_id));
+        rows.push({
+          id: p.id, name: p.name, site: p.site || "Unassigned", client_id: cid, rate: rate,
+          approvedHours: h, amount: r2(h * rate),
+          invoicedHours: hrs(approved.filter(x => x.invoice_id)),
+          agreedHours: hrs(approved.filter(x => x.kind === "standby")),
+          pendingHours: hrs(closed.filter(x => x.status !== "approved")),
+          openShifts: mine.length - closed.length
+        });
+      });
+    });
+    return { rows: rows, shifts: shiftsAll };
+  }
 
-    return people.map(function (p) {
-      const shifts   = shiftsAll.get(p.id) || [];
-      const closed   = shifts.filter(s => s.clock_out);
-      const approved = closed.filter(s => s.status === "approved");
-      const pending  = closed.filter(s => s.status !== "approved");
-      const open     = shifts.filter(s => !s.clock_out);
-      const hrs      = list => list.reduce((t, s) => t + hoursBetween(s.clock_in, s.clock_out), 0);
-      const approvedH = Math.round(hrs(approved) * 100) / 100;
-      const rate      = Number(p.billable_rate || 0);
-      return {
-        id: p.id, name: p.name, site: p.site || "Unassigned",
-        client_id: p.client_id,
-        rate: rate,
-        approvedHours: approvedH,
-        pendingHours: Math.round(hrs(pending) * 100) / 100,
-        openShifts: open.length,
-        shiftCount: approved.length,
-        amount: Math.round(approvedH * rate * 100) / 100
-      };
+  // Fix the hours and rates onto an invoice number. Nothing on it can change
+  // after this unless an owner unlocks it, with a reason.
+  async function lockInvoice(a) {
+    return await call("lock_invoice", {
+      p_client_id: a.clientId || null, p_site: a.site || null, p_from: a.from, p_to: a.to,
+      p_number: a.number, p_expected_hours: a.hours
+    });
+  }
+  async function voidInvoice(id, reason) {
+    await call("void_invoice", { p_invoice_id: id, p_reason: reason });
+  }
+  async function listInvoices() {
+    const { data, error } = await sb.from("invoices").select("*")
+      .is("voided_at", null).order("created_at", { ascending: false }).limit(60);
+    if (error) throw error;
+    return data || [];
+  }
+  // The lines on a locked invoice, at the rate that was charged.
+  async function invoiceRows(inv) {
+    const { data, error } = await sb.from("timesheets")
+      .select("va_id,clock_in,clock_out,billed_rate").eq("invoice_id", inv.id);
+    if (error) throw error;
+    const ids = [...new Set((data || []).map(x => x.va_id))];
+    const { data: people, error: e2 } = await sb.from("users").select("id,name,site").in("id", ids)
+      .order("site").order("name");
+    if (e2) throw e2;
+    return (people || []).map(function (p) {
+      const mine = data.filter(x => x.va_id === p.id);
+      const h = Math.round(mine.reduce((t, x) => t + hoursBetween(x.clock_in, x.clock_out), 0) * 100) / 100;
+      const rate = Number(mine[0].billed_rate || 0);
+      return { id: p.id, name: p.name, site: p.site || "Unassigned", rate: rate,
+               approvedHours: h, amount: Math.round(h * rate * 100) / 100 };
     });
   }
 
@@ -1133,24 +1352,31 @@
   // The contractor payout side — matches hours_<paydate>.csv in ericka-bpo/payroll,
   // which build_wise_batch.py reads.
   function payoutCsv(rows) {
+    // One line per person, whoever the work was for and whether or not it has
+    // been invoiced yet: approved hours are what the team is paid on.
+    const by = new Map();
+    rows.forEach(r => by.set(r.name, (by.get(r.name) || 0) + r.approvedHours + (r.invoicedHours || 0)));
     const out = [["va_name","hours","adjustment","note"]];
-    rows.filter(r => r.approvedHours > 0)
-        .forEach(r => out.push([r.name, r.approvedHours.toFixed(2), "0", ""]));
+    by.forEach((h, name) => { if (h > 0) out.push([name, h.toFixed(2), "0", ""]); });
     return toCsv(out);
   }
   // A full audit line per shift, so a disputed invoice can be walked back to
   // the individual clock records that built it.
-  function detailCsv(rows, shiftsByVa) {
-    const out = [["va_name","site","date","clock_in","clock_out","hours","status","edited","note"]];
+  function detailCsv(rows, shiftsByVa, clientNames) {
+    const out = [["va_name","site","client","date","clock_in","clock_out","hours","status","type","edited","note"]];
+    const seen = new Set();
     rows.forEach(function (r) {
+      if (seen.has(r.id)) return;                    // one row per client, shifts listed once
+      seen.add(r.id);
       (shiftsByVa.get(r.id) || []).filter(s => s.clock_out).forEach(function (s) {
         const d = new Date(s.clock_in);
         out.push([
-          r.name, r.site, auDate(d),
+          r.name, r.site, (clientNames && clientNames.get(s.client_id)) || "No client", auDate(d),
           new Date(s.clock_in).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"}),
           new Date(s.clock_out).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"}),
           hoursBetween(s.clock_in, s.clock_out).toFixed(2),
-          s.status || "pending", s.edited_at ? "yes" : "", s.note || ""
+          s.invoice_id ? "invoiced" : (s.status || "pending"), s.kind === "standby" ? "agreed hours" : "clocked",
+          s.edited_at ? "yes" : "", s.note || ""
         ]);
       });
     });
@@ -1195,12 +1421,11 @@
   }
 
   /* ---- admin: member management (admin + Ericka manager) ---------------- */
-  // Every remote team member (role = va), for the admin page. Never selects
-  // pay_rate — managers must not see pay economics. Newest first.
+  // Everyone with a login, for the admin page. Never selects pay_rate —
+  // managers must not see pay economics. Newest first.
   async function listMembers(includeDemo) {
     let q = sb.from("users")
-      .select("id,name,role,site,vertical,active,created_at,rostered_hours,is_demo,is_operator,manager_id")
-      .or("role.eq.va,is_operator.eq.true");
+      .select("id,name,role,site,vertical,active,created_at,rostered_hours,is_demo,is_operator,manager_id,client_id,pin_temp");
     if (!includeDemo) q = q.eq("is_demo", false);   // demo clinics are owner-only
     const { data, error } = await q
       .order("active", { ascending: false })
@@ -1236,17 +1461,26 @@
     const patch = {};
     if ("site"   in fields) patch.site   = fields.site || null;
     if ("active" in fields) patch.active = !!fields.active;
-    if ("rostered_hours" in fields) {
-      const h = Number(fields.rostered_hours);
-      if (isNaN(h) || h < 0 || h > 80) throw new Error("Rostered hours must be between 0 and 80.");
-      patch.rostered_hours = h;
-    }
     // Who signs off this person's timesheets. null = nobody yet — the admin
     // home banner and the admin view of Approvals both call that out, because
     // an unassigned member's hours would otherwise never reach an invoice.
     if ("manager_id" in fields) patch.manager_id = fields.manager_id || null;
     if ("is_operator" in fields) patch.is_operator = !!fields.is_operator;
+    if ("client_id" in fields) patch.client_id = fields.client_id || null;
+    if ("billable_rate" in fields) {                 // owners only, checked in the database
+      const r = Number(fields.billable_rate);
+      if (fields.billable_rate === "" || isNaN(r) || r < 0) throw new Error("Enter a rate in dollars an hour.");
+      patch.billable_rate = r;
+    }
     await call("update_member", { p_user_id: userId, p_f: patch });
+  }
+
+  // A random PIN to hand over once. The database makes the person replace it.
+  function oneTimePin() {
+    const a = new Uint32Array(1);
+    let p;
+    do { crypto.getRandomValues(a); p = String(100000 + a[0] % 900000); } while (/^(\d)\1+$/.test(p));
+    return p;
   }
 
   // Reset any member's PIN (admin/manager), or your own ("Change my PIN").
@@ -1255,7 +1489,7 @@
     if (!/^\d{4,6}$/.test(pin)) throw new Error("PIN must be 4–6 digits.");
     if (pin === "1234") throw new Error("Pick a PIN other than 1234.");
     await call("reset_pin", { p_user_id: userId, p_pin: pin });
-    // Changing your own PIN clears the "still on 1234" gate.
+    // Changing your own PIN clears the "choose your own PIN" gate.
     const s = session();
     if (s && s.id === userId && s.must_change_pin) { s.must_change_pin = false; setSession(s); }
   }
@@ -1263,7 +1497,11 @@
 
   /* ---- expose ----------------------------------------------------------- */
   window.ericka = {
-    CLINICS, GENERAL_VA, SIA_MEDICAL_CLIENT_ID, isGeneralVA,
+    CLINICS, GENERAL_VA, SIA_MEDICAL_CLIENT_ID, ERICKA_CLIENT_ID, isGeneralVA,
+    friendly, realClients, billingRates, oneTimePin, melbMidnight, ymd, addDays,
+    mountClock, finishForgotten, toLocalInput, whenText,
+    dismissShift, addAgreedHours, waitingShifts,
+    lockInvoice, voidInvoice, listInvoices, invoiceRows,
     listMembers, createMember, updateMember, resetPin, changeMyPin,
     session, setSession, logout, requireRole, homeFor, login,
     weekStart, mondayOf, weekLabelFor, hoursBetween, weekProgress, paceFor,

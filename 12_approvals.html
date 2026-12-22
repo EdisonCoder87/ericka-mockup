@@ -101,6 +101,8 @@
     </div>
     <div id="orphans" style="display:none;background:#fdf3e2;border-left:4px solid var(--warn);
       padding:13px 18px;border-radius:12px;font-size:13.5px;color:#7a4a00;margin-bottom:20px"></div>
+    <div id="older" style="display:none;background:#fff;border:1px solid var(--line);border-left:4px solid var(--warn);
+      padding:14px 18px;border-radius:12px;font-size:13.5px;margin-bottom:20px"></div>
     <div id="board"><div class="panel" style="padding:26px;color:var(--grey)">Loading…</div></div>
   </div>
 </div>
@@ -112,7 +114,7 @@
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 <script>
@@ -134,6 +136,12 @@
   // A quarter-hour of slack. Tighter than this and a 9:02 clock-in makes a
   // clean week look like an overrun; looser and a real extra shift slips by.
   const TOL = 0.25;
+
+  // Hours for work that was never clocked are an owner's or manager's call.
+  const canAdd = s.role === 'admin' || s.role === 'manager';
+  let clients = [], cname = new Map();
+  const clientOpts = sel => clients.map(c => '<option value="' + c.id + '"' + (c.id === sel ? ' selected' : '') + '>' +
+      esc(c.name) + '</option>').join('') + (sel ? '' : '<option value="" selected>No client</option>');
 
   let weekMon = ericka.mondayOf(new Date());
   let team = [], shifts = new Map(), auths = new Map(), contacts = [];
@@ -159,13 +167,15 @@
         .select('name').eq('role', 'client_admin').eq('active', true)
         .eq('is_demo', false).order('name');
       contacts = cc || [];
+      clients = await ericka.realClients();
+      cname = new Map(clients.map(c => [c.id, c.name]));
     }
-    // An admin signs off anyone; a manager signs off the people pointed at her
-    // (herself included, which is how Shane approves her own seat).
+    // An admin signs off anyone but themselves; a manager signs off the people
+    // pointed at them. The database holds both to that.
     let orphans = [];
     if (s.role === 'admin') {
       const { data } = await sb.from('users')
-        .select('id,name,site,vertical,rostered_hours,role,is_operator,manager_id')
+        .select('id,name,site,vertical,client_id,rostered_hours,role,is_operator,manager_id')
         .eq('active', true).eq('is_demo', false)
         .or('role.eq.va,is_operator.eq.true').order('site').order('name');
       team = data || [];
@@ -194,12 +204,39 @@
       ['k-pend','k-appr','k-open'].forEach(id => document.getElementById(id).textContent = '0');
       return;
     }
-    const end = new Date(weekMon); end.setDate(end.getDate() + 7);
+    showOlder().catch(() => {});
+    const wk = dateKey(weekMon);
     [shifts, auths] = await Promise.all([
-      ericka.shiftsInRange(ids, weekMon.toISOString(), end.toISOString()),
+      ericka.shiftsInRange(ids, ericka.melbMidnight(wk).toISOString(), ericka.melbMidnight(ericka.addDays(wk, 7)).toISOString()),
       ericka.authorisationsFor(ids, dateKey(weekMon))
     ]);
     render();
+  }
+
+  // Weeks other than the one on screen that still have shifts to sign off. A
+  // shift from September used to sit here unseen, because the page opens on
+  // this week.
+  async function showOlder() {
+    const mine = new Set(team.map(t => t.id));
+    const list = (await ericka.waitingShifts())
+      .filter(x => s.role === 'admin' || mine.has(x.va_id));
+    const weeks = new Map();
+    list.forEach(function (x) {
+      const k = dateKey(ericka.mondayOf(x.clock_in));
+      if (k === dateKey(weekMon)) return;
+      if (!weeks.has(k)) weeks.set(k, []);
+      weeks.get(k).push(x);
+    });
+    const el = document.getElementById('older');
+    el.style.display = weeks.size ? '' : 'none';
+    el.innerHTML = '<b>Other weeks still waiting</b><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
+      [...weeks].map(([k, l]) => '<button class="rowbtn" data-week="' + k + '" style="text-align:left">' +
+        ericka.weekLabelFor(new Date(k + 'T12:00:00')) + '<div style="font-weight:600;color:var(--grey);font-size:12px">' +
+        l.length + ' shift' + (l.length === 1 ? '' : 's') + ' · ' + esc([...new Set(l.map(x => x.name))].join(', ')) +
+        '</div></button>').join('') + '</div>';
+    el.querySelectorAll('[data-week]').forEach(b => b.onclick = function () {
+      weekMon = ericka.mondayOf(new Date(this.dataset.week + 'T12:00:00')); load();
+    });
   }
 
   // Everything the approve buttons need to know about one person's week.
@@ -253,30 +290,41 @@
         // Would approving THIS shift push the week past what's covered?
         const wouldExceed = !noRoster && !done && !isOpen &&
                             (w.approvedH + h) > w.ceiling + TOL;
-        const tag = isOpen ? '<span class="tag open">Clocked in</span>'
+        const own = p.id === s.id, locked = !!x.invoice_id;
+        // The database refuses each of these too. This is so the button says why.
+        const block = isOpen ? 'Still clocked in'
+                    : own ? 'Someone else has to approve your hours'
+                    : h > 16 ? 'Over 16 hours. Correct the times first'
+                    : noRoster ? 'Set a roster first'
+                    : wouldExceed ? 'Over the hours covered. Record the authorisation first' : '';
+        const tag = locked ? '<span class="tag ok">🔒 Invoiced</span>'
+                  : isOpen ? '<span class="tag open">Clocked in</span>'
                   : done   ? '<span class="tag ok">Approved</span>'
                            : '<span class="tag pend">Pending</span>';
         return '<div class="srow' + (done ? ' done' : '') + '">' +
           '<div class="day">' + new Date(x.clock_in).toLocaleDateString([], {weekday:'short', day:'numeric'}) + '</div>' +
           '<div class="times">' + fmt(x.clock_in) + ' – ' +
             (isOpen ? '<i style="color:var(--grey)">still on</i>' : fmt(x.clock_out)) +
-            (x.edited_at ? ' <span class="tag edit">Edited</span>' : '') +
+            (x.kind === 'standby' ? ' <span class="tag edit">Agreed, not clocked</span>'
+              : x.edited_at ? ' <span class="tag edit">Edited</span>' : '') +
+            '<div style="font-size:11.5px;color:var(--grey);margin-top:2px">' + esc(cname.get(x.client_id) || 'No client') + '</div>' +
             (x.note ? '<div style="font-size:11.5px;color:var(--grey);margin-top:2px">' + esc(x.note) + '</div>' : '') +
           '</div>' +
           '<div class="hrs">' + (isOpen ? '—' : h.toFixed(2).replace(/\.?0+$/,'')) + '</div>' +
           tag +
-          '<div style="display:flex;gap:7px;margin-left:auto">' +
-            '<button class="rowbtn" data-edit="' + x.id + '">Edit</button>' +
-            (done
-              ? '<button class="rowbtn" data-un="' + x.id + '">Undo</button>'
-              : '<button class="rowbtn go" data-ok="' + x.id + '"' +
-                (isOpen || wouldExceed ? ' disabled title="' +
-                  (isOpen ? 'Still clocked in' : 'Over the hours covered — record the authorisation first') + '"' : '') +
-                '>Approve</button>') +
+          '<div style="display:flex;gap:7px;margin-left:auto;align-items:center;flex-wrap:wrap;justify-content:flex-end">' +
+            (locked ? '' :
+              (block && !isOpen ? '<span style="font-size:11.5px;color:var(--grey);max-width:190px;text-align:right">' + block + '</span>' : '') +
+              '<button class="rowbtn" data-edit="' + x.id + '">Edit</button>' +
+              (done
+                ? '<button class="rowbtn" data-un="' + x.id + '">Undo</button>'
+                : '<button class="rowbtn go" data-ok="' + x.id + '"' +
+                  (block ? ' disabled title="' + block + '"' : '') + '>Approve</button>')) +
           '</div></div>';
       }).join('') : '<div class="srow" style="color:var(--grey)">No shifts logged this week.</div>';
 
-      const canAll = !noRoster && w.pendingCount > 0 && (w.totalH <= w.ceiling + TOL) &&
+      const canAll = !noRoster && p.id !== s.id && w.pendingCount > 0 &&
+                     w.closed.every(x => ericka.hoursBetween(x.clock_in, x.clock_out) <= 16) && (w.totalH <= w.ceiling + TOL) &&
                      w.open.length === 0;
       return '<div class="pcard">' +
         '<div class="ph"><div class="who"><b>' + esc(p.name) + '</b><div class="s">📍 ' +
@@ -286,6 +334,7 @@
             '<b style="font-size:15px">' + round1(w.approvedH) + ' / ' + round1(w.totalH) + ' h</b></div>' +
           '<div style="text-align:right"><div class="mini">Covered</div>' +
             '<b style="font-size:15px">' + (w.rostered ? round1(w.ceiling) + ' h' : '—') + '</b></div>' +
+          (canAdd && w.rostered && p.id !== s.id ? '<button class="rowbtn" data-agree="' + p.id + '">Add agreed hours</button>' : '') +
           '<button class="rowbtn go" data-all="' + p.id + '"' + (canAll ? '' : ' disabled') + '>Approve week</button>' +
         '</div></div>' + bar + rows + '</div>';
     }).join('');
@@ -307,12 +356,12 @@
     document.querySelectorAll('[data-ok]').forEach(b => b.onclick = async function () {
       this.disabled = true;
       try { await ericka.approveShift(this.dataset.ok, s.id); await load(); }
-      catch (e) { alert(e.message || e); this.disabled = false; }
+      catch (e) { alert(ericka.friendly(e)); this.disabled = false; }
     });
     document.querySelectorAll('[data-un]').forEach(b => b.onclick = async function () {
       this.disabled = true;
       try { await ericka.unapproveShift(this.dataset.un); await load(); }
-      catch (e) { alert(e.message || e); this.disabled = false; }
+      catch (e) { alert(ericka.friendly(e)); this.disabled = false; }
     });
     document.querySelectorAll('[data-all]').forEach(b => b.onclick = async function () {
       const p = team.find(t => t.id === this.dataset.all);
@@ -323,7 +372,11 @@
           await ericka.approveShift(x.id, s.id);
         }
         await load();
-      } catch (e) { alert(e.message || e); this.disabled = false; }
+      // Some may have gone through before one was refused, so show what is true now.
+      } catch (e) { alert(ericka.friendly(e)); await load(); }
+    });
+    document.querySelectorAll('[data-agree]').forEach(b => b.onclick = function () {
+      openAgreed(team.find(t => t.id === this.dataset.agree));
     });
     document.querySelectorAll('[data-edit]').forEach(b => b.onclick = function () {
       openEdit(findShift(this.dataset.edit));
@@ -338,13 +391,7 @@
     });
   }
 
-  // <input type="datetime-local"> wants local wall-clock with no zone.
-  function toLocalInput(iso) {
-    const d = new Date(iso);
-    return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' +
-      String(d.getDate()).padStart(2,'0') + 'T' + String(d.getHours()).padStart(2,'0') +
-      ':' + String(d.getMinutes()).padStart(2,'0');
-  }
+  const toLocalInput = ericka.toLocalInput;
 
   function openEdit(x) {
     if (!x) return;
@@ -356,14 +403,20 @@
       '<input id="e-in" type="datetime-local" value="' + toLocalInput(x.clock_in) + '" style="padding:10px 11px">' +
       '<label class="mini" style="display:block;margin-top:12px">Clock out</label>' +
       '<input id="e-out" type="datetime-local" value="' + (x.clock_out ? toLocalInput(x.clock_out) : '') + '" style="padding:10px 11px">' +
+      '<label class="mini" style="display:block;margin-top:12px">Work was for</label>' +
+      '<select id="e-client" style="padding:10px 11px">' + clientOpts(x.client_id) + '</select>' +
       '<label class="mini" style="display:block;margin-top:12px">Why (shown on the timesheet)</label>' +
       '<input id="e-note" value="' + esc(x.note || '') + '" placeholder="e.g. forgot to clock out, finished 5pm" style="padding:10px 11px">' +
       '<p style="font-size:11.5px;color:var(--grey);margin-top:10px">Correcting a shift marks it <b>Edited</b> and sends it ' +
         'back to pending, so it has to be approved again.</p>' +
       '<div style="display:flex;align-items:center;gap:12px;margin-top:16px">' +
         '<button id="e-save" class="btn btn-primary" style="padding:11px 24px">Save correction</button>' +
-        '<span id="e-msg" style="font-size:13px;font-weight:700"></span></div>';
+        '<span id="e-msg" style="font-size:13px;font-weight:700"></span></div>' +
+      (x.va_id === s.id ? '' : '<div style="border-top:1px solid var(--line);margin-top:18px;padding-top:14px;font-size:12.5px;color:var(--grey)">' +
+        'Not real work, like a clock left running after another shift? ' +
+        '<button id="e-drop" class="rowbtn" style="margin-left:4px">Don\'t count it</button><br>It stays on file with your reason.</div>');
     document.getElementById('modal').style.display = 'flex';
+    wireDrop(x);
     document.getElementById('e-save').onclick = async function () {
       const msg = document.getElementById('e-msg');
       const inV = document.getElementById('e-in').value;
@@ -373,13 +426,63 @@
         await ericka.editShift(x.id,
           new Date(inV).toISOString(),
           outV ? new Date(outV).toISOString() : null,
-          s.id, document.getElementById('e-note').value);
+          document.getElementById('e-client').value, document.getElementById('e-note').value);
         document.getElementById('modal').style.display = 'none';
         await load();
       } catch (e) {
         msg.style.color = 'var(--danger)'; msg.textContent = e.message || String(e);
         this.disabled = false;
       }
+    };
+  }
+
+  function wireDrop(x) {
+    const b = document.getElementById('e-drop');
+    if (b) b.onclick = async function () {
+      const msg = document.getElementById('e-msg');
+      this.disabled = true;
+      try {
+        await ericka.dismissShift(x.id, document.getElementById('e-note').value);
+        document.getElementById('modal').style.display = 'none';
+        await load();
+      } catch (e) {
+        msg.style.color = 'var(--danger)'; msg.textContent = ericka.friendly(e); this.disabled = false;
+      }
+    };
+  }
+
+  // Standby or paid notice: hours that were agreed but nobody clocked.
+  function openAgreed(p) {
+    const from = dateKey(weekMon), today = ericka.ymd(new Date());
+    const fri = ericka.addDays(from, 4);
+    document.getElementById('m-body').innerHTML =
+      '<div class="mini">Agreed hours</div>' +
+      '<div style="font-family:var(--f-display);font-weight:600;font-size:20px;margin:2px 0 6px">' + esc(p.name) + '</div>' +
+      '<p style="font-size:13px;color:var(--grey);margin-bottom:14px">For days that were agreed to be paid but not worked on the clock, ' +
+        'like standby. Fills each rostered day in these dates that has no shift. They still need approving.</p>' +
+      '<div style="display:flex;gap:12px"><div style="flex:1"><label class="mini">From</label>' +
+        '<input id="g-from" type="date" value="' + from + '" style="padding:10px 11px"></div>' +
+      '<div style="flex:1"><label class="mini">To</label>' +
+        '<input id="g-to" type="date" max="' + today + '" value="' + (fri < today ? fri : today) + '" style="padding:10px 11px"></div></div>' +
+      '<label class="mini" style="display:block;margin-top:12px">Billed to</label>' +
+      '<select id="g-client" style="padding:10px 11px">' + clientOpts(p.client_id) + '</select>' +
+      '<label class="mini" style="display:block;margin-top:12px">Who agreed to it, and why</label>' +
+      '<input id="g-why" placeholder="e.g. Nikki agreed 18 Dec, remote access is down" style="padding:10px 11px">' +
+      '<div style="display:flex;align-items:center;gap:12px;margin-top:16px">' +
+        '<button id="g-save" class="btn btn-primary" style="padding:11px 24px">Add hours</button>' +
+        '<span id="g-msg" style="font-size:13px;font-weight:700"></span></div>';
+    document.getElementById('modal').style.display = 'flex';
+    document.getElementById('g-save').onclick = async function () {
+      const msg = document.getElementById('g-msg');
+      this.disabled = true; msg.style.color = 'var(--danger)'; msg.textContent = '';
+      try {
+        const n = await ericka.addAgreedHours({
+          vaId: p.id, from: document.getElementById('g-from').value, to: document.getElementById('g-to').value,
+          clientId: document.getElementById('g-client').value, reason: document.getElementById('g-why').value });
+        if (!n) { msg.textContent = 'Nothing to add: every rostered day already has a shift.'; this.disabled = false; return; }
+        document.getElementById('modal').style.display = 'none';
+        await load();
+      } catch (e) { msg.textContent = ericka.friendly(e); this.disabled = false; }
     };
   }
 
@@ -498,6 +601,10 @@
   };
   document.getElementById('a-sub').textContent = s.role === 'admin'
     ? 'Every seat — sign off the week' : 'Your team’s hours, ' + s.name;
+  const first = load;
+  load = () => first().catch(e => {
+    document.getElementById('board').innerHTML = '<div class="panel" style="padding:26px;color:var(--danger)">' + esc(ericka.friendly(e)) + '</div>';
+  });
   load();
 })();
 </script>

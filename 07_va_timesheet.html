@@ -51,6 +51,7 @@
           <div style="font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--lilt)">Currently</div>
           <div id="ts-state" style="font-family:var(--f-display);font-weight:600;font-size:30px;margin-top:4px">Loading…</div>
           <div id="ts-since" style="font-size:14px;color:rgba(255,255,255,.8);margin-top:4px"></div>
+          <div id="ts-box" class="ck-box"></div>
         </div>
         <button class="btn" id="ts-btn" style="background:#fff;color:var(--violet-d);font-size:16px;padding:16px 34px" disabled>…</button>
       </div>
@@ -77,13 +78,13 @@
     </div>
 
     <p style="font-size:12px;color:var(--grey);margin-top:16px">
-      Clock-in / clock-out timestamps are recorded live. Your hours roll up here automatically for the week.
+      Clock-in / clock-out timestamps are recorded live. Each shift is signed off by your approver before it is paid.
     </p>
 
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 <script>
@@ -91,7 +92,7 @@
   if (!ericka.ready()) return;
   // Shane and Sharica hold a seat as well as managing one, so they clock on
   // through this same page — one clock, one set of records, no parallel system.
-  const s = ericka.requireRole(['va','manager','team_lead']);
+  const s = ericka.requireRole(['va','manager','team_lead','admin']);
   if (!s) return;
   if (ericka.canApprove(s) && !ericka.isOperator(s)) { location.href = ericka.homeFor(s.role); return; }
   ericka.revealCheatsheetNav(s);
@@ -103,18 +104,19 @@
     document.getElementById('nav-roster').style.display = '';
   }
 
-  const { data: client } = await sb.from('clients').select('name').eq('id', s.client_id).maybeSingle();
-  const clientName = client ? client.name : '';
+  // A manager on a seat can work for more than one client, so each shift says who.
+  const { data: clientList } = await sb.from('clients').select('id,name');
+  const names = new Map((clientList || []).map(c => [c.id, c.name]));
+  const clientName = names.get(s.client_id) || '';
   document.getElementById('ts-sub').textContent = s.name + (clientName ? ' · ' + clientName : '');
   const badge = document.getElementById('ts-badge');
-  badge.textContent = (s.vertical === 'dental' ? '🦷 ' : '🩺 ') + clientName;
+  badge.textContent = (s.vertical === 'dental' ? '🦷 ' : '🩺 ') + (clientName || 'General VA');
   badge.className = 'chip ' + (s.vertical === 'dental' ? 'chip-dental' : 'chip-medical');
 
   const fmt = t => new Date(t).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
   const day = t => new Date(t).toLocaleDateString([], {weekday:'short', day:'numeric'});
-  const state = document.getElementById('ts-state');
-  const since = document.getElementById('ts-since');
-  const btn = document.getElementById('ts-btn');
+  const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
   async function refresh() {
     const shifts = await ericka.weekShifts(s.id);
@@ -130,25 +132,25 @@
     log.innerHTML = shifts.length ? shifts.map(function (x) {
       const out = x.clock_out ? fmt(x.clock_out) : '<span style="color:var(--grey)">— in progress —</span>';
       const h = x.clock_out ? ericka.hoursBetween(x.clock_in, x.clock_out).toFixed(1) : '—';
-      return '<tr><td>' + day(x.clock_in) + '</td><td>' + fmt(x.clock_in) + '</td><td>' + out +
-             '</td><td style="text-align:right;font-weight:700">' + h + '</td></tr>';
+      const st = !x.clock_out ? '' : x.status === 'approved'
+        ? '<div style="font-size:11px;font-weight:700;color:var(--ok)">Approved</div>'
+        : '<div style="font-size:11px;font-weight:700;color:var(--warn)">Waiting</div>';
+      const who = ericka.isOperator(s) && names.get(x.client_id)
+        ? '<div style="font-size:11px;color:var(--grey)">' + esc(names.get(x.client_id)) + '</div>' : '';
+      return '<tr><td>' + day(x.clock_in) + who + '</td><td>' + fmt(x.clock_in) + '</td><td>' + out +
+             '</td><td style="text-align:right;font-weight:700">' + h + st + '</td></tr>';
     }).join('') : '<tr><td colspan="4" style="color:var(--grey)">No shifts logged yet this week.</td></tr>';
-
-    const open = await ericka.openShift(s.id);
-    if (open) {
-      state.textContent = '🟢 Clocked in';
-      since.textContent = 'Since ' + fmt(open.clock_in);
-      btn.textContent = '■ Clock out';
-      btn.onclick = async function () { btn.disabled = true; await ericka.clockOut(open.id); refresh(); };
-    } else {
-      state.textContent = '⚪ Not clocked in';
-      since.textContent = 'Ready to start your shift?';
-      btn.textContent = '▶ Clock in';
-      btn.onclick = async function () { btn.disabled = true; await ericka.clockIn(s.id, s.client_id); refresh(); };
-    }
-    btn.disabled = false;
   }
-  refresh();
+  ericka.mountClock({
+    s: s,
+    head: document.getElementById('ts-state'), sub: document.getElementById('ts-since'),
+    btn: document.getElementById('ts-btn'), box: document.getElementById('ts-box'),
+    after: () => refresh().catch(() => {})
+  });
+  refresh().catch(function (e) {
+    document.getElementById('ts-log').innerHTML =
+      '<tr><td colspan="4" style="color:var(--danger)">' + esc(ericka.friendly(e)) + '</td></tr>';
+  });
 })();
 </script>
 </body>

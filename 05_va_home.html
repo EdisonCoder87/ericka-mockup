@@ -63,6 +63,7 @@
         <div style="font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--lilt)">🕑 Today</div>
         <div id="clock-headline" style="font-family:var(--f-display);font-weight:600;font-size:22px;margin-top:5px">Loading…</div>
         <div id="clock-sub" style="font-size:13px;color:rgba(255,255,255,.8);margin-top:2px"></div>
+        <div id="clock-box" class="ck-box"></div>
       </div>
       <button class="btn" id="clock-btn" style="background:#fff;color:var(--violet-d)" disabled>…</button>
     </div>
@@ -80,7 +81,7 @@
       <a href="07_va_timesheet.html" class="ac">
         <span class="ic">🕑</span>
         <div class="t">My Timesheet</div>
-        <div class="d">Clock in and out, and see the hours you've logged this week for SIA Medical.</div>
+        <div class="d">Clock in and out, and see the hours you've logged this week.</div>
         <span class="cta">Open my timesheet →</span>
       </a>
     </div>
@@ -95,7 +96,7 @@
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 <script>
@@ -111,7 +112,8 @@
   document.getElementById('hero-name').textContent = 'Hi ' + first + ' 👋';
   document.getElementById('badge-vertical-t').textContent = (s.vertical === 'dental' ? 'Dental VA' : 'Medical VA');
 
-  const { data: client } = await sb.from('clients').select('name').eq('id', s.client_id).maybeSingle();
+  const { data: client } = s.client_id
+    ? await sb.from('clients').select('name').eq('id', s.client_id).maybeSingle() : { data: null };
   if (client) {
     document.getElementById('badge-client-t').textContent = client.name;
     document.getElementById('hero-tag').textContent = 'Thanks for the care you bring to ' + client.name + ' every day.';
@@ -187,34 +189,19 @@
   document.getElementById('s-hrs').textContent =
     liveHrs.toFixed(1) + (rostered ? ' / ' + rostered.toFixed(0) : '');
 
-  // clock in/out state
-  const headline = document.getElementById('clock-headline');
-  const sub = document.getElementById('clock-sub');
-  const btn = document.getElementById('clock-btn');
-  const statusStat = document.getElementById('s-status');
-
-  async function renderClock() {
-    const open = await ericka.openShift(s.id);
-    if (open) {
-      const t = new Date(open.clock_in).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
-      headline.textContent = "You're clocked in since " + t;
-      sub.textContent = "Don't forget to clock out at the end of your shift.";
-      btn.textContent = 'Clock out →';
-      statusStat.textContent = '🟢';
-      btn.onclick = async function () { btn.disabled = true; await ericka.clockOut(open.id); renderClock(); refreshHrs(); };
-    } else {
-      headline.textContent = "You're not clocked in";
-      sub.textContent = "Ready to start your shift?";
-      btn.textContent = 'Clock in →';
-      statusStat.textContent = '⚪';
-      btn.onclick = async function () { btn.disabled = true; await ericka.clockIn(s.id, s.client_id); renderClock(); };
+  // clock in/out
+  ericka.mountClock({
+    s: s,
+    head: document.getElementById('clock-headline'),
+    sub:  document.getElementById('clock-sub'),
+    btn:  document.getElementById('clock-btn'),
+    box:  document.getElementById('clock-box'),
+    state: open => { document.getElementById('s-status').textContent = open ? '🟢' : '⚪'; },
+    after: async function () {
+      const h = ericka.sumHoursLive(await ericka.weekShifts(s.id));
+      document.getElementById('s-hrs').textContent = h.toFixed(1) + (rostered ? ' / ' + rostered.toFixed(0) : '');
     }
-    btn.disabled = false;
-  }
-  async function refreshHrs() {
-    document.getElementById('s-hrs').textContent = ericka.sumHours(await ericka.weekShifts(s.id)).toFixed(1);
-  }
-  renderClock();
+  });
 })();
 </script>
 </body>

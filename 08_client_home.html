@@ -107,7 +107,7 @@
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 <script>
@@ -211,6 +211,7 @@
     let shiftsBy;
     try {
       shiftsBy = await ericka.shiftsInRange(board.map(v => v.id), start.toISOString(), end.toISOString());
+      shiftsBy.forEach((list, id) => shiftsBy.set(id, list.filter(x => x.client_id === s.client_id)));
     } catch (e) {
       el.innerHTML = '<div class="panel" style="padding:26px;color:var(--danger)">Could not load timesheets.</div>';
       return;
@@ -233,7 +234,8 @@
           return '<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:13px;flex-wrap:wrap">'
             + '<b style="width:92px">' + dayLbl(sh.clock_in) + '</b>'
             + '<span style="flex:1;min-width:120px;color:var(--grey)">' + time(sh.clock_in) + ' to '
-              + (sh.clock_out ? time(sh.clock_out) : 'now') + '</span>'
+              + (sh.clock_out ? time(sh.clock_out) : 'now')
+              + (sh.kind === 'standby' ? '<br>Agreed hours, not clocked' : '') + '</span>'
             + '<b style="width:48px;text-align:right">' + ericka.shiftHours(sh, nowIso).toFixed(1) + ' h</b>'
             + status(sh) + '</div>';
         }).join('') : '<div style="font-size:13px;color:var(--grey);padding:10px 0;border-top:1px solid var(--line)">No shifts this week.</div>';
@@ -316,7 +318,7 @@
       + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
       +   prodBox('Answered', ar == null ? '–' : Math.round(ar*100) + '%', ericka.trendChip(ericka.trend(ar, arq), 'up'))
       +   prodBox('Booked', bk, ericka.trendChip(ericka.trend(bk, bkq), 'up'))
-      +   prodBox('Revenue', money(d.total), ericka.trendChip(ericka.trend(d.total, dq ? dq.total : null), 'up'))
+      +   prodBox('Revenue', d.known ? money(d.total) : null, ericka.trendChip(ericka.trend(d.total, dq ? dq.total : null), 'up'))
       + '</div></div>';
   }
   function cardHtml(va) {
@@ -348,8 +350,8 @@
       +     hoursTile(va)
       +     '<div style="flex:1;min-width:120px;background:var(--cream);border:1px solid var(--line);border-radius:12px;padding:14px 16px">'
       +       '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--grey)">Billable</div>'
-      +       '<div style="font-family:var(--f-display);font-weight:600;font-size:24px;margin-top:2px;color:var(--gold-text)">$' + va.billable.toFixed(0) + '</div>'
-      +       '<div style="font-size:11px;color:var(--grey);margin-top:2px">completed shifts</div>'
+      +       '<div style="font-family:var(--f-display);font-weight:600;font-size:24px;margin-top:2px;color:var(--gold-text)">' + (va.rate ? '$' + va.billable.toFixed(0) : '–') + '</div>'
+      +       '<div style="font-size:11px;color:var(--grey);margin-top:2px">' + (va.rate ? 'approved this week, ex GST' : 'rate not set yet') + '</div>'
       +     '</div>'
       +   '</div>'
       +   prodBlock(va)
@@ -438,8 +440,8 @@
       const ar = ericka.answerRate(p);
       prod = (ar == null ? '' : line('Calls answered', Math.round(ar*100) + '% (' + (p.calls_inbound||0) + ' of ' + ((p.calls_inbound||0)+(p.calls_missed||0)) + ')'))
         + set.groups.map(function (g) {
-            return g.fields.map(f => line(g.name + ' · ' + f.label, f.money ? money(p[f.k]||0) : (p[f.k]||0))).join('')
-              + (g.rev && !g.rev.entered ? line(g.name + ' value', money(d.byGroup(g.name))) : '');
+            return g.fields.map(f => line(g.name + ' · ' + f.label, p[f.k] == null ? '–' : f.money ? money(p[f.k]) : p[f.k])).join('')
+              + (g.rev && !g.rev.entered && p[g.rev.from] != null ? line(g.name + ' value', money(d.byGroup(g.name))) : '');
           }).join('')
         + '<div style="display:flex;justify-content:space-between;font-size:14px;padding:8px 0 0;margin-top:6px;border-top:1px solid var(--line)"><b>Total value</b><b style="color:var(--gold-text)">' + money(d.total) + '</b></div>'
         + '<div style="font-size:12px;color:var(--grey);margin-top:6px">' + esc(p.period_label || '')

@@ -60,7 +60,7 @@
       <div class="hero-left">
         <div class="hero-label">Remote team</div>
         <h1 class="hero-name">Where everyone's up to</h1>
-        <p class="hero-tagline">Onboarding, training and AI certification across the whole remote team — tap a member to set their roster, enter their week, or sign off a practical.</p>
+        <p class="hero-tagline">Onboarding, training and AI certification across the whole remote team — tap a member to enter their week or sign off a practical.</p>
       </div>
       <div class="hero-right">
         <div class="stat"><div class="v" id="s-vas">–</div><div class="l">Members</div></div>
@@ -85,7 +85,7 @@
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 <script>
@@ -105,32 +105,22 @@
   // lives in the same place every other member's does.
   if (ericka.isOperator(s)) {
     document.getElementById('nav-mine').style.display = '';
-    (async function clockBar() {
-      const bar = document.getElementById('clock-bar');
-      async function draw() {
-        const open = await ericka.openShift(s.id);
-        const hrs = ericka.sumHoursLive(await ericka.weekShifts(s.id));
-        bar.innerHTML = '<div class="panel" style="padding:14px 20px;display:flex;align-items:center;' +
-          'gap:14px;flex-wrap:wrap;border-left:4px solid ' + (open ? 'var(--ok)' : 'var(--line)') + '">' +
-          '<div style="font-size:14px;font-weight:700">' +
-            (open ? '🟢 You are clocked in since ' +
-                new Date(open.clock_in).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})
-                  : '⚪ You are not clocked in') + '</div>' +
-          '<div style="font-size:12.5px;color:var(--grey)">' + hrs.toFixed(1) + ' h logged this week</div>' +
-          '<button id="cb-btn" class="btn ' + (open ? 'btn-ghost' : 'btn-primary') +
-            '" style="padding:10px 22px;margin-left:auto">' +
-            (open ? '■ Clock out' : '▶ Clock in') + '</button></div>';
-        document.getElementById('cb-btn').onclick = async function () {
-          this.disabled = true;
-          try {
-            if (open) await ericka.clockOut(open.id);
-            else await ericka.clockIn(s.id, s.client_id);
-          } catch (e) { alert(e.message || e); }
-          draw();
-        };
-      }
-      draw();
-    })();
+    const bar = document.getElementById('clock-bar');
+    bar.innerHTML = '<div class="panel" style="padding:16px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">' +
+      '<div style="flex:1;min-width:220px"><div id="cb-head" style="font-size:15px;font-weight:700">Loading…</div>' +
+      '<div id="cb-sub" style="font-size:12.5px;color:var(--grey)"></div><div id="cb-box" class="ck-box"></div></div>' +
+      '<div id="cb-hrs" style="font-size:12.5px;color:var(--grey)"></div>' +
+      '<button id="cb-btn" class="btn btn-primary" style="padding:12px 24px" disabled>…</button></div>';
+    const hrs = async () => {
+      document.getElementById('cb-hrs').textContent =
+        ericka.sumHoursLive(await ericka.weekShifts(s.id)).toFixed(1) + ' h logged this week';
+    };
+    ericka.mountClock({
+      s: s, head: document.getElementById('cb-head'), sub: document.getElementById('cb-sub'),
+      btn: document.getElementById('cb-btn'), box: document.getElementById('cb-box'),
+      after: () => hrs().catch(() => {})
+    });
+    hrs().catch(() => {});
   }
 
   const initials = n => n.replace(/\s*\(.*\)$/, '').split(' ').map(w => w[0]).join('').slice(0,2).toUpperCase();
@@ -272,17 +262,12 @@
         }).join('');
   }
 
+  // Hours are set in one place, the Roster page. The number box that used to be
+  // here lifted a person's approval limit without changing their actual roster.
   function rosterBlock(va) {
-    return '<div style="margin-top:18px;border-top:1px solid var(--line);padding-top:14px">'
-      + '<div class="mini" style="margin-bottom:8px">Rostered hours — what this member is contracted to each week</div>'
-      + '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">'
-      +   '<div style="flex:1;min-width:120px"><label style="font-size:11px;font-weight:700;color:var(--grey)">Hours per week</label>'
-      +     '<input id="ros-h" type="number" min="0" max="80" step="0.5" value="' + (va.rostered || '') + '" style="padding:9px 11px"></div>'
-      +   '<button id="ros-save" class="btn btn-ghost" style="padding:10px 20px">Save roster</button>'
-      +   '<span id="ros-msg" style="font-size:13px;font-weight:700;color:var(--ok)"></span>'
-      + '</div>'
-      + '<div style="font-size:11px;color:var(--grey);margin-top:6px">Shown to the client beside actual hours worked, so they can see who is on track.</div>'
-      + '</div>';
+    return '<div style="margin-top:18px;border-top:1px solid var(--line);padding-top:14px;font-size:13.5px">'
+      + 'Rostered: <b>' + (va.rostered ? va.rostered.toFixed(2).replace(/\.?0+$/, '') + ' h a week' : 'not set') + '</b> · '
+      + '<a href="09_roster.html" style="color:var(--violet);font-weight:700">change it on the Roster page →</a></div>';
   }
 
   function lastMonday() {
@@ -351,18 +336,6 @@
           : prodForm(va));
     document.getElementById('va-modal').style.display = 'flex';
 
-    // roster
-    const rsave = document.getElementById('ros-save');
-    if (rsave) rsave.onclick = async function () {
-      const msg = document.getElementById('ros-msg');
-      const h = parseFloat(document.getElementById('ros-h').value) || 0;
-      try {
-        await ericka.updateMember(va.id, { rostered_hours: h });
-        va.rostered = h; va.pace = ericka.paceFor(va.hours, h);
-        msg.style.color = 'var(--ok)'; msg.textContent = 'Saved ✓';
-      } catch (e) { msg.style.color = 'var(--danger)'; msg.textContent = 'Failed: ' + (e.message || e); }
-    };
-
     // practical verification
     document.querySelectorAll('.js-verify').forEach(function (btn) {
       btn.onclick = async function () {
@@ -402,6 +375,12 @@
       const set = ericka.metricSet(va.vertical);
       const fields = [];
       set.groups.forEach(g => g.fields.forEach(f => fields.push(f)));
+      if (!fields.some(f => document.getElementById('p-' + f.k).value.trim() !== '')) {
+        document.getElementById('p-msg').style.color = 'var(--danger)';
+        document.getElementById('p-msg').textContent = 'Enter at least one number.';
+        save.disabled = false; save.textContent = 'Save performance';
+        return;
+      }
       const d = new Date(wkInput.value + 'T00:00:00');
       const monday = isNaN(d) ? ericka.mondayOf(lastMonday()) : ericka.mondayOf(d);
       const payload = {
@@ -412,11 +391,11 @@
       };
       const local = { period_label: payload.period, period_start: payload.periodStart,
                       notes: payload.notes, updated_at: new Date().toISOString() };
-      // Only the fields this vertical actually collects are written; the rest
-      // stay at their defaults rather than being zeroed by the other set.
+      // Only the fields this vertical actually collects are written.
       fields.forEach(function (f) {
         const raw = document.getElementById('p-' + f.k).value;
-        const v = f.money ? (parseFloat(raw) || 0) : (parseInt(raw, 10) || 0);
+        // Blank means nobody counted it, which is not the same as none.
+        const v = raw.trim() === '' ? null : f.money ? parseFloat(raw) : parseInt(raw, 10);
         payload[f.k] = v; local[f.k] = v;
       });
       try {

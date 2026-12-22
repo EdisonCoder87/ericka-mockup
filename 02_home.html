@@ -26,6 +26,7 @@
   <a href="09_roster.html"><span class="ic">🗓️</span> Roster</a>
   <a href="12_approvals.html"><span class="ic">✅</span> Approvals</a>
   <a href="13_export.html"><span class="ic">📤</span> Pay Cycle</a>
+  <a id="nav-mine" href="07_va_timesheet.html" style="display:none"><span class="ic">🕑</span> My Timesheet</a>
   <div class="nav-group-label">Manage</div>
   <a href="10_team.html"><span class="ic">👥</span> Team</a>
   <a href="performance.html"><span class="ic">📊</span> Performance</a>
@@ -74,7 +75,7 @@
         <span class="big-ic">✅</span>
         <span class="ic">🕑</span>
         <div class="t">Approvals</div>
-        <div class="d">Shane and Sharica sign off their team's hours daily. Extra hours need Rad or Nikki's authorisation on the record.</div>
+        <div class="d">Sign off the team's hours. Nobody approves their own, and extra hours need the client's authorisation on the record.</div>
         <span class="cta">Open approvals →</span>
       </a>
 
@@ -82,7 +83,7 @@
         <span class="big-ic">📤</span>
         <span class="ic">📗</span>
         <div class="t">Pay Cycle</div>
-        <div class="d">Close the period: one Xero invoice for SIA Medical, the Wise payout file, and the shift-by-shift trail.</div>
+        <div class="d">Close the period: lock each client's invoice for Xero, the Wise payout file, and the shift-by-shift trail.</div>
         <span class="cta">Open pay cycle →</span>
       </a>
 
@@ -120,7 +121,7 @@
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 <script>
@@ -129,6 +130,7 @@
   const s = ericka.requireRole(['admin']);
   if (!s) return;
   document.getElementById('hero-name').textContent = 'Hi ' + (s.name || '').split(' ')[0] + ' 👋';
+  if (ericka.isOperator(s)) document.getElementById('nav-mine').style.display = '';
   const st = await ericka.adminStats();
   document.getElementById('s-vas').textContent   = st.activeVAs;
   document.getElementById('s-hrs').textContent   = st.weekHours.toFixed(0);
@@ -150,22 +152,26 @@
   // Three things each silently break the invoice, so each gets called out here
   // rather than being discovered on a Sunday: no roster to check hours against,
   // nobody to approve them, and no rate to bill them at.
+  const rates = await ericka.billingRates();
   const { data: gaps } = await sb.from('users')
-    .select('name,manager_id,billable_rate').eq('active', true).eq('is_demo', false)
+    .select('id,name,manager_id').eq('active', true).eq('is_demo', false)
     .or('role.eq.va,is_operator.eq.true');
   const noApprover = (gaps || []).filter(v => !v.manager_id);
-  const noRate     = (gaps || []).filter(v => !Number(v.billable_rate));
+  const noRate     = (gaps || []).filter(v => !rates.get(v.id));
   if (noApprover.length) bits.push('<b>' + noApprover.length + '</b> with no approver (' +
     names(noApprover) + ') — their hours can never be signed off — <a href="11_admin.html">assign →</a>');
   if (noRate.length) bits.push('<b>' + noRate.length + '</b> with no billable rate (' +
-    names(noRate) + ') — they would invoice at $0 — <a href="11_admin.html">set it →</a>');
+    names(noRate) + ') — their hours can’t be invoiced — <a href="11_admin.html">set it →</a>');
 
-  const { count } = await sb.from('timesheets')
-    .select('id', { count: 'exact', head: true })
-    .neq('status', 'approved').not('clock_out', 'is', null)
-    .gte('clock_in', ericka.weekStart().toISOString());
-  if (count) bits.push('<b>' + count + '</b> shift' + (count === 1 ? '' : 's') +
-    ' waiting on approval — <a href="12_approvals.html">review →</a>');
+  // Every week, not just this one: an old shift nobody signed off is still money.
+  const waiting = await ericka.waitingShifts();
+  if (waiting.length) {
+    const old = waiting.filter(x => new Date(x.clock_in) < ericka.weekStart());
+    bits.push('<b>' + waiting.length + '</b> shift' + (waiting.length === 1 ? '' : 's') + ' waiting on approval' +
+      (old.length ? ', <b>' + old.length + '</b> from before this week (oldest ' +
+        new Date(old[0].clock_in).toLocaleDateString('en-AU', {day:'numeric', month:'short'}) + ')' : '') +
+      ' — <a href="12_approvals.html">review →</a>');
+  }
 
   if (bits.length) {
     banner.style.display = '';

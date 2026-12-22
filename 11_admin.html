@@ -61,7 +61,7 @@
       <div class="hero-left">
         <div class="hero-label">Admin &amp; access</div>
         <h1 class="hero-name">Manage the team</h1>
-        <p class="hero-tagline">Onboard remote team members, assign their clinic and reset PINs.</p>
+        <p class="hero-tagline">Onboard remote team members, set who they work for, their rate and approver, and reset PINs.</p>
       </div>
       <div class="hero-right">
         <div class="stat"><div class="v" id="s-count">–</div><div class="l">Members</div></div>
@@ -79,9 +79,10 @@
             <input id="m-name" type="text" placeholder="e.g. Maria Santos" autocomplete="off"></div>
           <div class="fld"><label for="m-site">Clinic</label>
             <select id="m-site"></select></div>
-          <div class="fld"><label for="m-pin">Starting PIN</label>
-            <input id="m-pin" type="text" inputmode="numeric" placeholder="4–6 digits" autocomplete="off"></div>
-
+          <div class="fld"><label for="m-client">Works for</label>
+            <select id="m-client"></select></div>
+          <div class="fld"><label for="m-mgr">Hours approved by</label>
+            <select id="m-mgr"></select></div>
         </div>
         <div class="row-flex" id="rate-row" style="display:none;margin-bottom:12px">
           <div class="fld"><label for="m-bill">Billable rate ($/hr)</label>
@@ -93,23 +94,31 @@
           <button type="submit" class="btn btn-primary" style="padding:12px 26px">Add member</button>
           <span id="add-msg" style="font-size:13px;font-weight:700"></span>
         </div>
+        <p style="font-size:12.5px;color:var(--grey);margin-top:12px">You'll get a one-time PIN to pass on. They choose their own the first time they sign in. Then set their hours on the <a href="09_roster.html" style="color:var(--violet);font-weight:700">Roster page</a>, or their hours can't be approved.</p>
       </form>
     </div>
 
     <!-- Members list -->
-    <div class="section-h">Remote team members <span>reassign clinic · reset PIN · activate</span></div>
+    <div class="section-h">Remote team members <span>who they work for · rate · approver · PIN</span></div>
     <div class="panel" style="padding:16px;overflow-x:auto;margin-bottom:26px">
       <table class="mtbl">
-        <thead><tr><th>Name</th><th>Clinic</th><th>Rostered</th><th>Approved by</th><th>Status</th><th>Actions</th></tr></thead>
-        <tbody id="mrows"><tr><td colspan="5" style="color:var(--grey)">Loading…</td></tr></tbody>
+        <thead><tr><th>Name</th><th>Works for</th><th>Clinic</th><th>Rostered</th><th class="js-ratecol">Billable $/h</th><th>Approved by</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody id="mrows"><tr><td colspan="8" style="color:var(--grey)">Loading…</td></tr></tbody>
       </table>
+    </div>
+
+    <div id="others-wrap" style="display:none">
+      <div class="section-h">Owner and client logins <span>PINs</span></div>
+      <div class="panel" style="padding:16px;margin-bottom:26px"><table class="mtbl">
+        <thead><tr><th>Name</th><th>Login</th><th>PIN</th><th>Actions</th></tr></thead>
+        <tbody id="orows"></tbody></table></div>
     </div>
 
     <!-- Change my PIN -->
     <div class="section-h">Your account <span>keep your PIN private</span></div>
     <div class="panel" style="padding:22px;max-width:420px">
       <div class="fld"><label for="my-pin">New PIN for <b id="my-name"></b></label>
-        <input id="my-pin" type="text" inputmode="numeric" placeholder="4–6 digits" autocomplete="off"></div>
+        <input id="my-pin" type="password" inputmode="numeric" placeholder="4–6 digits" autocomplete="off"></div>
       <div style="display:flex;align-items:center;gap:12px">
         <button id="my-save" class="btn btn-ghost" style="padding:11px 22px">Change my PIN</button>
         <span id="my-msg" style="font-size:13px;font-weight:700"></span>
@@ -118,7 +127,7 @@
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 <script>
@@ -137,30 +146,65 @@
 
   // owner sees rate fields; managers never do
   if (isAdmin) document.getElementById('rate-row').style.display = 'flex';
+  else document.querySelector('.js-ratecol').style.display = 'none';
 
   const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c =>
     ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
   const flash = (el, ok, txt) => { el.className = ok ? 'msg-ok' : 'msg-err'; el.textContent = txt; };
 
-  let members = [], approvers = [];
+  let members = [], approvers = [], clients = [], rates = new Map();
+  const cliOpts = sel => clients.map(c => '<option value="' + c.id + '"' + (c.id === sel ? ' selected' : '') + '>' +
+      esc(c.name) + '</option>').join('') + '<option value=""' + (sel ? '' : ' selected') + '>No client</option>';
   // Who is allowed to sign off hours. Kept to real people — a demo account
   // must never end up owning a live member's approvals.
   function mgrOpts(m) {
-    return '<option value="">— nobody —</option>' + approvers.map(a =>
+    // Never the person themselves: the database refuses it.
+    return '<option value="">— nobody —</option>' + approvers.filter(a => a.id !== m.id).map(a =>
       '<option value="' + a.id + '"' + (a.id === m.manager_id ? ' selected' : '') + '>' +
       esc(a.name) + '</option>').join('');
+  }
+  // A PIN someone else picks is a PIN someone else knows, so nobody types one
+  // here: the portal makes it, shows it once, and the person must replace it.
+  async function newPin(m) {
+    if (!confirm('Give ' + m.name + ' a new one-time PIN? They will be signed out and will choose their own PIN next time they sign in.')) return;
+    const pin = ericka.oneTimePin();
+    try {
+      await ericka.resetPin(m.id, pin);
+      alert('One-time PIN for ' + m.name + ': ' + pin + '\n\nPass it on now, it is not shown again. They will be asked to choose their own.');
+      await refresh();
+    } catch (e) { alert('Could not reset the PIN: ' + ericka.friendly(e)); }
+  }
+  function renderOthers(list) {
+    // Only an owner may reset an owner. Your own PIN is changed further down.
+    const show = list.filter(m => m.id !== s.id && (isAdmin || m.role !== 'admin'));
+    document.getElementById('others-wrap').style.display = show.length ? '' : 'none';
+    const what = m => m.role === 'admin' ? 'Owner'
+      : m.role === 'client_admin' ? ((clients.find(c => c.id === m.client_id) || {}).name || 'Client') : 'Manager';
+    document.getElementById('orows').innerHTML = show.map(m => '<tr><td data-l="Name"><b>' + esc(m.name) + '</b></td>' +
+      '<td data-l="Login">' + esc(what(m)) + '</td>' +
+      '<td data-l="PIN">' + (m.pin_temp ? '<span style="color:var(--warn);font-weight:700">Not set yet</span>' : 'Set by them') + '</td>' +
+      '<td data-l="Actions"><button class="rowbtn" data-opin="' + m.id + '">Reset PIN</button></td></tr>').join('');
+    document.querySelectorAll('[data-opin]').forEach(b => b.onclick = () => newPin(show.find(m => m.id === b.dataset.opin)));
   }
   async function refresh() {
     const { data: mg } = await sb.from('users')
       .select('id,name').in('role', ['manager','team_lead','admin'])
       .eq('active', true).eq('is_demo', false).order('name');
     approvers = mg || [];
-    members = await ericka.listMembers(false);   // demo accounts stay out of the real roster
+    clients = await ericka.realClients();
+    rates   = await ericka.billingRates();
+    const everyone = await ericka.listMembers(false);   // demo accounts stay out of the real roster
+    members = everyone.filter(m => m.role === 'va' || m.is_operator);
+    if (!document.getElementById('m-client').options.length) {
+      document.getElementById('m-client').innerHTML = cliOpts(ericka.SIA_MEDICAL_CLIENT_ID);
+      document.getElementById('m-mgr').innerHTML = mgrOpts({ manager_id: s.id });
+    }
+    renderOthers(everyone.filter(m => m.active && m.role !== 'va' && !m.is_operator));
     document.getElementById('s-count').textContent =
       members.filter(m => m.active).length;
     const tb = document.getElementById('mrows');
     if (!members.length) {
-      tb.innerHTML = '<tr><td colspan="6" style="color:var(--grey)">No members yet — add your first above.</td></tr>';
+      tb.innerHTML = '<tr><td colspan="8" style="color:var(--grey)">No members yet — add your first above.</td></tr>';
       return;
     }
     tb.innerHTML = members.map(function (m) {
@@ -171,6 +215,7 @@
       return '<tr class="' + (m.active ? '' : 'off') + '" data-id="' + m.id + '">'
         + '<td data-l="Name"><b>' + esc(m.name) + '</b>'
         +   (m.is_demo ? ' <span class="chip" style="background:#fdf2e0;color:var(--warn)">Demo</span>' : '') + '</td>'
+        + '<td data-l="Works for"><select class="js-client">' + cliOpts(m.client_id) + '</select><span class="flash js-clientflash"></span></td>'
         + '<td data-l="Clinic"><select class="js-site">' + opts + '</select><span class="flash js-siteflash"></span></td>'
         // Rostered hours are DERIVED from the roster grid — showing an input here
         // would give two places to set one number, and they would drift apart.
@@ -178,11 +223,15 @@
               ? '<b>' + Number(m.rostered_hours).toFixed(2).replace(/\.?0+$/, '') + ' h</b>'
               : '<span style="color:var(--warn);font-weight:700">not set</span>')
         +   ' <a href="09_roster.html" style="font-size:11.5px;color:var(--violet)">edit&nbsp;→</a></td>'
+        + (isAdmin ? '<td data-l="Billable $/h"><input class="js-rate" type="number" step="0.01" min="0" inputmode="decimal" aria-label="Billable rate for ' +
+              esc(m.name) + '" style="width:92px;padding:7px 9px" value="' + (rates.get(m.id) ? rates.get(m.id).toFixed(2) : '') +
+              '" placeholder="not set"><span class="flash js-rateflash"></span></td>' : '')
         + '<td data-l="Approved by"><select class="js-mgr">' + mgrOpts(m) + '</select>'
         +   '<span class="flash js-mgrflash"></span></td>'
         + '<td data-l="Status">' + (m.active
               ? '<span class="chip chip-ok">Active</span>'
-              : '<span class="chip chip-open">Inactive</span>') + '</td>'
+              : '<span class="chip chip-open">Inactive</span>')
+        +   (m.active && m.pin_temp ? '<div style="font-size:11.5px;color:var(--warn);font-weight:700;margin-top:4px">Has not set a PIN</div>' : '') + '</td>'
         + '<td data-l="Actions">'
         +   '<button class="rowbtn js-pin">Reset PIN</button> '
         +   '<button class="rowbtn danger js-active">' + (m.active ? 'Deactivate' : 'Reactivate') + '</button>'
@@ -200,6 +249,22 @@
               setTimeout(() => fl.textContent = '', 1800); }
         catch (e) { fl.className = 'flash msg-err'; fl.textContent = 'Failed'; }
       });
+      // who they work for: new shifts book here, old shifts stay where they were
+      tr.querySelector('.js-client').addEventListener('change', async function () {
+        const fl = tr.querySelector('.js-clientflash');
+        try { await ericka.updateMember(id, { client_id: this.value || null });
+              m.client_id = this.value || null; fl.className = 'flash'; fl.textContent = 'Saved ✓';
+              setTimeout(() => fl.textContent = '', 1800); }
+        catch (e) { this.value = m.client_id || ''; fl.className = 'flash msg-err'; fl.textContent = ericka.friendly(e); }
+      });
+      const rateBox = tr.querySelector('.js-rate');
+      if (rateBox) rateBox.addEventListener('change', async function () {
+        const fl = tr.querySelector('.js-rateflash');
+        try { await ericka.updateMember(id, { billable_rate: this.value });
+              rates.set(id, Number(this.value)); fl.className = 'flash'; fl.textContent = 'Saved ✓';
+              setTimeout(() => fl.textContent = '', 1800); }
+        catch (e) { this.value = rates.get(id) || ''; fl.className = 'flash msg-err'; fl.textContent = ericka.friendly(e); }
+      });
       // who signs off this person's timesheets
       tr.querySelector('.js-mgr').addEventListener('change', async function () {
         const fl = tr.querySelector('.js-mgrflash');
@@ -209,12 +274,7 @@
         catch (e) { fl.className = 'flash msg-err'; fl.textContent = e.message || 'Failed'; }
       });
       // reset pin
-      tr.querySelector('.js-pin').addEventListener('click', async function () {
-        const np = prompt('New PIN for ' + m.name + ' (4–6 digits):');
-        if (np == null) return;
-        try { await ericka.resetPin(id, np.trim()); alert('PIN updated for ' + m.name + '.'); }
-        catch (e) { alert('Could not reset PIN: ' + (e.message || e)); }
-      });
+      tr.querySelector('.js-pin').addEventListener('click', () => newPin(m));
       // activate / deactivate
       tr.querySelector('.js-active').addEventListener('click', async function () {
         const goActive = !m.active;
@@ -230,17 +290,11 @@
     e.preventDefault();
     const msg = document.getElementById('add-msg');
     const site = document.getElementById('m-site').value;
+    const pin = ericka.oneTimePin();
     const payload = {
       name: document.getElementById('m-name').value,
-      site: site,
-      pin:  document.getElementById('m-pin').value,
-      role: 'va', vertical: 'medical',
-      // No rostered hours here — a typed number would show as a roster the
-      // approvals screen trusts while roster_shifts is still empty. It is set
-      // on 09_roster.html, which derives it from the actual shifts.
-      rostered_hours: 0,
-      // General VAs aren't tied to a clinic client; clinic VAs → SIA Medical.
-      clientId: (site === ericka.GENERAL_VA) ? null : ericka.SIA_MEDICAL_CLIENT_ID
+      site: site, pin: pin, role: 'va',
+      clientId: document.getElementById('m-client').value || null
     };
     if (isAdmin) {
       payload.billable_rate = parseFloat(document.getElementById('m-bill').value) || 0;
@@ -248,12 +302,14 @@
     }
     try {
       const created = await ericka.createMember(payload);
-      flash(msg, true, created.name + ' added ✓');
+      const mgr = document.getElementById('m-mgr').value;
+      if (mgr) await ericka.updateMember(created.id, { manager_id: mgr });
+      flash(msg, true, created.name + ' added ✓ One-time PIN: ' + pin + ' (shown once)');
       document.getElementById('add-form').reset();
       document.getElementById('m-site').innerHTML = clinicOpts;
       if (isAdmin) { document.getElementById('m-bill').value = 0; document.getElementById('m-pay').value = 0; }
       await refresh();
-    } catch (ex) { flash(msg, false, ex.message || String(ex)); }
+    } catch (ex) { flash(msg, false, ericka.friendly(ex)); }
   });
 
   // change my pin
@@ -262,7 +318,6 @@
     const np = document.getElementById('my-pin').value.trim();
     try {
       await ericka.changeMyPin(s.id, np);
-      const fresh = Object.assign({}, s, {}); // session pin isn't stored; nothing to update
       flash(msg, true, 'PIN changed ✓');
       document.getElementById('my-pin').value = '';
     } catch (ex) { flash(msg, false, ex.message || String(ex)); }

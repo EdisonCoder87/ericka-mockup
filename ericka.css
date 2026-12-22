@@ -209,3 +209,11 @@ input:focus,select:focus{border-color:var(--violet);box-shadow:0 0 0 3px rgba(10
   .hero-name{font-size:30px}.wrap,.hero,.phead{padding-left:20px;padding-right:20px}
 }
 #navtog{display:none}
+
+/* Clock: who the shift is for, a forgotten finish time, and what went wrong */
+.ck-box{max-width:320px}
+.ck-box:not(:empty){margin-top:10px}
+.ck-box label{display:block;font-size:12px;font-weight:700;margin-bottom:5px;opacity:.85}
+.ck-box select,.ck-box input{font-size:16px;padding:10px 12px;color:var(--ink);background:#fff}
+.ck-msg{font-size:13.5px;font-weight:700;margin-top:8px;line-height:1.45}
+.ck-msg:empty{display:none}

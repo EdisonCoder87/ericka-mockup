@@ -27,7 +27,7 @@
       </div>
       <div class="field">
         <label for="pin">PIN</label>
-        <input id="pin" type="password" inputmode="numeric" placeholder="4-digit PIN" autocomplete="off">
+        <input id="pin" type="password" inputmode="numeric" placeholder="Your PIN" autocomplete="off">
       </div>
       <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;padding:15px">Sign in →</button>
       <div id="login-error" style="display:none;margin-top:12px;font-size:13px;color:var(--danger);font-weight:600"></div>
@@ -37,7 +37,7 @@
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 <script>
@@ -57,11 +57,12 @@
   const sel = document.getElementById('name');
   // Demo mode lists ONLY the demo accounts: Grace presents it to prospective
   // clients, who must never see real staff or real clients in the dropdown.
-  let q = sb.from('users').select('name,is_demo').eq('active', true).order('name');
-  q = showDemo ? q.eq('is_demo', true) : q.eq('is_demo', false);
-  const { data: users, error } = await q;
-  if (!error && users) {
-    users.forEach(function (u) {
+  const { data: users, error } = await sb.rpc('login_names', { p_demo: showDemo });
+  if (error) {
+    const box = document.getElementById('login-error');
+    box.textContent = ericka.friendly(error); box.style.display = 'block';
+  } else {
+    (users || []).forEach(function (u) {
       const o = document.createElement('option');
       o.value = u.name;
       o.textContent = u.name;
@@ -81,7 +82,7 @@
       if (!user) { err.textContent = 'Wrong PIN — please try again.'; err.style.display = 'block'; return; }
       location.href = ericka.homeFor(user.role);
     } catch (ex) {
-      err.textContent = 'Could not sign in. ' + (ex.message || ex);
+      err.textContent = 'Could not sign in. ' + ericka.friendly(ex);
       err.style.display = 'block';
     }
   });
