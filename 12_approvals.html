@@ -196,6 +196,21 @@
         '. <a href="11_admin.html" style="color:#7a4a00"><b>Assign one →</b></a>'
       : '';
     document.getElementById('orphans').style.display = orphans.length ? '' : 'none';
+    // Somebody switched off can still have hours to bill, like a paid notice
+    // period. Show them in the weeks they have shifts, and only those.
+    const wk = dateKey(weekMon), wkFrom = ericka.melbMidnight(wk).toISOString(),
+          wkTo = ericka.melbMidnight(ericka.addDays(wk, 7)).toISOString();
+    const { data: inWeek } = await sb.from('timesheets').select('va_id')
+      .gte('clock_in', wkFrom).lt('clock_in', wkTo).neq('status', 'dismissed');
+    const known = new Set(team.map(t => t.id));
+    const gone = [...new Set((inWeek || []).map(x => x.va_id))].filter(id => !known.has(id));
+    if (gone.length) {
+      const { data: off } = await sb.from('users')
+        .select('id,name,site,vertical,client_id,rostered_hours,role,is_operator,manager_id')
+        .in('id', gone).eq('active', false).eq('is_demo', false).order('name');
+      team = team.concat((off || []).filter(t => s.role === 'admin' || t.manager_id === s.id)
+        .map(t => Object.assign(t, { off: true })));
+    }
     const ids = team.map(t => t.id);
     if (!ids.length) {
       document.getElementById('board').innerHTML =
@@ -205,9 +220,8 @@
       return;
     }
     showOlder().catch(() => {});
-    const wk = dateKey(weekMon);
     [shifts, auths] = await Promise.all([
-      ericka.shiftsInRange(ids, ericka.melbMidnight(wk).toISOString(), ericka.melbMidnight(ericka.addDays(wk, 7)).toISOString()),
+      ericka.shiftsInRange(ids, wkFrom, wkTo),
       ericka.authorisationsFor(ids, dateKey(weekMon))
     ]);
     render();
@@ -328,7 +342,7 @@
                      w.open.length === 0;
       return '<div class="pcard">' +
         '<div class="ph"><div class="who"><b>' + esc(p.name) + '</b><div class="s">📍 ' +
-          esc(p.site || 'Unassigned') + (p.id === s.id ? ' · your own seat' : '') + '</div></div>' +
+          esc(p.site || 'Unassigned') + (p.id === s.id ? ' · your own seat' : '') + (p.off ? ' · no longer signs in' : '') + '</div></div>' +
         '<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">' +
           '<div style="text-align:right"><div class="mini">Approved / logged</div>' +
             '<b style="font-size:15px">' + round1(w.approvedH) + ' / ' + round1(w.totalH) + ' h</b></div>' +
