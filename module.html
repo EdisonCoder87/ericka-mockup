@@ -63,6 +63,8 @@
   const params = new URLSearchParams(location.search);
   const id = params.get('id');
   if (!id) { location.href = ericka.homeFor(s.role); return; }
+  // Cyber Safety has its own page (simulator, scored in the database).
+  if (id === 'a5000000-0000-0000-0000-000000000002') { location.replace('cyber.html'); return; }
 
   // Review mode: a manager/admin walking the content to critique it. They see
   // the real quiz, but nothing they do is saved (no progress, no evidence).

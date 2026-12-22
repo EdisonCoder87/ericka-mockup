@@ -1503,7 +1503,7 @@
     dismissShift, addAgreedHours, waitingShifts,
     lockInvoice, voidInvoice, listInvoices, invoiceRows,
     listMembers, createMember, updateMember, resetPin, changeMyPin,
-    session, setSession, logout, requireRole, homeFor, login,
+    call, session, setSession, logout, requireRole, homeFor, login,
     weekStart, mondayOf, weekLabelFor, hoursBetween, weekProgress, paceFor,
     openShift, clockIn, clockOut, weekShifts, weekShiftsForMany, sumHours, sumHoursLive,
     shiftHours, isLiveShift, isSafeUrl,

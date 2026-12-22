@@ -1,0 +1,145 @@
+/* Cyber Safety. The same file runs on both portals (ericka-mockup/cyber.css is a copy).
+   Each page sets --cy-accent, --cy-deep, --cy-soft and --cy-display. */
+.cy{--good:#1b7a4b;--good-bg:#e5f5ec;--mid:#8a5a00;--mid-bg:#fdf3dd;--bad:#b3261e;--bad-bg:#fdeceb;--ink:#1d2730;--quiet:#586673;--line:#dfe5e9;
+  max-width:760px;margin:0 auto;padding:24px 18px 80px;color:var(--ink);font-size:16px;line-height:1.55}
+.cy *{box-sizing:border-box}
+.cy [hidden]{display:none!important}
+.cy h1,.cy h2,.cy h3{font-family:var(--cy-display);line-height:1.22;margin:0;color:var(--ink);text-wrap:balance}
+.cy h1{font-size:30px}.cy h2{font-size:22px}.cy h3{font-size:18px}
+.cy p{margin:0 0 12px}
+.cy button{font:inherit;color:inherit;cursor:pointer;text-align:left;touch-action:manipulation}
+.cy button:focus-visible,.cy a:focus-visible,.cy summary:focus-visible{outline:3px solid var(--cy-accent);outline-offset:2px}
+.cy button[disabled]{opacity:.5;cursor:default}
+.cy .btn-go{display:inline-flex;align-items:center;justify-content:center;min-height:50px;padding:12px 26px;border:0;border-radius:26px;background:var(--cy-accent);color:#fff;font-weight:700;text-align:center;text-decoration:none}
+.cy .btn-go.wide{width:100%}
+.cy .btn-quiet{min-height:46px;padding:10px 18px;border:1.5px solid var(--line);border-radius:24px;background:#fff;font-weight:700}
+.cy .back{display:inline-block;padding:8px 0;margin-bottom:8px;border:0;background:none;color:var(--cy-accent);font-weight:700}
+.cy .quiet{color:var(--quiet);font-size:15px}
+
+/* front page */
+.cy-top{background:var(--cy-deep);color:#fff;border-radius:22px;padding:28px 24px}
+.cy-top h1{color:#fff}
+.cy-top p{color:rgba(255,255,255,.86);margin:10px 0 0;max-width:56ch}
+.cy-rule{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:22px}
+.cy-rule div{background:rgba(255,255,255,.1);border-radius:14px;padding:12px;font-size:14px;line-height:1.4;color:rgba(255,255,255,.88)}
+.cy-rule b{display:block;font-family:var(--cy-display);font-size:19px;color:#fff}
+.cy-part{margin-top:34px}
+.cy-part>.head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:12px}
+.cy-list{background:#fff;border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.cy-row{display:flex;align-items:center;gap:14px;width:100%;min-height:60px;padding:12px 16px;border:0;border-bottom:1px solid var(--line);background:#fff}
+.cy-row:last-child{border-bottom:0}
+.cy-row .ic{font-size:22px;width:30px;text-align:center;flex:none}
+.cy-row .t{flex:1;font-weight:700}
+.cy-row .s{font-size:14px;font-weight:700;color:var(--cy-accent);white-space:nowrap}
+.cy-row.done .s{color:var(--good)}
+.cy-card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:20px}
+.cy-card.next{border:2px solid var(--cy-accent)}
+.cy-card.won{background:var(--good-bg);border-color:#b7dfc8}
+.cy-card>:last-child{margin-bottom:0}
+.cy-card h3+p{margin-top:6px}
+.cy-card ul{margin:0 0 18px;padding-left:20px}.cy-card li{margin-bottom:6px}
+.cy-keep{padding:14px 16px;border-bottom:1px solid var(--line)}.cy-keep:last-child{border-bottom:0}.cy-keep b{display:block}
+.cy details{border-bottom:1px solid var(--line);padding:0 16px;background:#fff}
+.cy details:last-child{border-bottom:0}
+.cy summary{padding:15px 0;font-weight:700;cursor:pointer}
+.cy details p{color:var(--quiet)}
+.cy .src{font-size:14px;color:var(--quiet);margin:0;padding-left:18px}
+.cy .src a{color:var(--cy-accent)}
+
+/* lesson */
+.cy-lesson h1{margin:4px 0 14px}
+.cy-lesson section{margin-top:26px}
+.cy-lesson h2{margin-bottom:10px}
+.cy-lesson ul,.cy-lesson ol{margin:0;padding-left:22px}
+.cy-lesson li{margin-bottom:9px;padding-left:4px}
+.cy-story{padding:14px 0;border-top:1px solid var(--line)}
+.cy-story b{display:block}
+.cy-note{background:var(--cy-soft);border-radius:14px;padding:15px 17px;margin-top:24px}
+.cy-try{margin-top:30px;background:var(--cy-deep);color:#fff;border-radius:18px;padding:22px}
+.cy-try h2{color:#fff}.cy-try p{color:rgba(255,255,255,.86);margin:6px 0 16px}
+.cy-try .btn-go{background:#fff;color:var(--cy-deep)}
+
+/* simulator */
+.cy-sim{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.cy-strip{display:flex;justify-content:space-between;gap:10px;align-items:center;background:#1d2730;color:#fff;border-radius:12px;padding:8px 14px;font-size:14px;font-weight:700}
+.cy-strip span:last-child{font-variant-numeric:tabular-nums;white-space:nowrap}
+.cy-time{height:6px;border-radius:3px;background:var(--line);margin:10px 0 16px;overflow:hidden}
+.cy-time i{display:block;height:100%;background:var(--cy-accent);transform-origin:left}
+.cy-time.low i{background:var(--bad)}
+.cy-intro{font-size:17px;margin-bottom:14px!important}
+.cy-stage{margin-bottom:18px}
+.cy-ask{font-weight:700;margin:14px 0 12px!important}
+.cy-opt{display:block;width:100%;min-height:52px;padding:13px 16px;margin-bottom:9px;border:1.5px solid var(--line);border-radius:14px;background:#fff}
+.cy-opt[aria-pressed=true]{border-color:var(--cy-accent);background:var(--cy-soft);box-shadow:inset 0 0 0 1px var(--cy-accent)}
+.cy-err{color:var(--bad);font-weight:700;min-height:24px;margin:8px 0!important}
+.cy-dev{border:1px solid var(--line);border-radius:18px;background:#fff;overflow:hidden}
+.cy-dev .bar{display:flex;align-items:center;gap:10px;padding:11px 15px;border-bottom:1px solid var(--line);background:#f5f7f8;font-size:14px;color:var(--quiet)}
+.cy-dev .bar b{color:var(--ink);font-size:16px;display:block}
+.cy-ava{width:40px;height:40px;border-radius:50%;background:var(--cy-soft);color:var(--cy-deep);display:grid;place-items:center;font-weight:800;flex:none}
+.cy-call{background:#16222b;color:#fff;border-radius:22px;padding:24px 20px;text-align:center}
+.cy-call .cy-ava{width:66px;height:66px;font-size:23px;margin:0 auto 10px}
+.cy-call .caller{font-size:21px;font-weight:800}.cy-call .num{color:#b7c5ce;font-size:15px;margin-bottom:16px}
+.cy-call button{background:#fff;color:#16222b;border:0;border-radius:24px;min-height:48px;padding:10px 22px;font-weight:700;margin:4px}
+.cy-call button.pick{background:#1f9d5b;color:#fff}
+.cy-call button.words{background:transparent;color:#fff;border:1.5px solid #52636f}
+.cy-call .said{margin:14px 0 0;text-align:left;font-size:17px;line-height:1.5}
+.cy-chat{padding:16px;background:#f1ece4;display:flex;flex-direction:column;gap:8px}
+.cy-chat div{max-width:84%;padding:10px 13px;border-radius:4px 16px 16px 16px;background:#fff;align-self:flex-start}
+.cy-chat .me{align-self:flex-end;background:#d9f3cf;border-radius:16px 4px 16px 16px}
+.cy-chat.plain{background:#fff}.cy-chat.plain div{background:#f1f3f5}.cy-chat.plain .me{background:var(--cy-soft)}
+.cy-url{flex:1;background:#fff;border:1px solid var(--line);border-radius:18px;padding:8px 14px;color:var(--ink);font-size:15px;overflow-wrap:anywhere}
+.cy-page{padding:28px 20px;text-align:center}
+.cy-page h3{font-size:21px;margin-bottom:10px}
+.cy-page p{margin:0 0 6px}
+.cy-page .fake{display:inline-block;margin-top:14px;padding:11px 24px;border-radius:8px;background:#2f6feb;color:#fff;font-weight:700}
+.cy-page .box{height:42px;border:1px solid #c4ccd3;border-radius:8px;margin:9px auto;max-width:300px;display:flex;align-items:center;padding:0 12px;color:#75818b;font-size:15px}
+.cy-page.alarm{background:#a51d16;color:#fff}.cy-page.alarm h3{color:#fff}.cy-page.alarm .fake{background:#fff;color:#a51d16}
+.cy-page .pics{display:grid;grid-template-columns:repeat(3,64px);gap:5px;justify-content:center;margin-top:12px;font-size:32px}
+.cy-page .pics span{height:64px;display:grid;place-items:center;background:#e8edf0}
+.cy-push{border-radius:22px;background:#16222b;color:#fff;padding:24px 20px;text-align:center}
+.cy-push h3{color:#fff;font-size:22px;margin:4px 0 12px}.cy-push p{margin:0 0 3px;color:#d5dfe5}
+.cy-pc{border:1px solid var(--line);border-radius:14px;background:#fff;padding:14px 16px;margin-bottom:10px;font-weight:700}
+.cy-mail{display:block;width:100%;padding:13px 16px;border:0;border-bottom:1px solid var(--line);background:#fff}
+.cy-mail:last-child{border-bottom:0}
+.cy-mail b{display:block}.cy-mail .v{float:right;font-size:13px;font-weight:700;padding:3px 10px;border-radius:12px;background:var(--cy-soft);color:var(--cy-deep);margin-left:10px}
+.cy-read{padding:18px 16px}
+.cy-read h3{margin-bottom:12px}
+.cy-from{display:block;width:100%;padding:10px 13px;border:1px solid var(--line);border-radius:12px;background:#f5f7f8;margin-bottom:14px;overflow-wrap:anywhere}
+.cy-from small,.cy-link small{display:block;color:var(--quiet);font-size:14px}
+.cy-link{display:inline-block;max-width:100%;margin-top:4px;padding:11px 18px;border:0;border-radius:10px;background:#2f6feb;color:#fff!important;font-weight:700;overflow-wrap:anywhere}
+.cy-link small{color:#e3ecff;font-weight:400}
+.cy-file{display:inline-block;margin-top:4px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;overflow-wrap:anywhere}
+.cy-verdict{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:16px}
+.cy-verdict .cy-opt{margin:0;padding:10px 6px;text-align:center;font-weight:700;font-size:15px}
+.cy table{width:100%;border-collapse:collapse;font-size:15px;background:#fff}
+.cy th{background:#C6E0B4;color:#000;font-weight:700;text-align:left;padding:10px;font-size:14px;text-transform:none;letter-spacing:0;border:0}
+.cy tbody tr:hover td,.cy tbody tr:last-child td{background:#fff}
+.cy td{border-top:1px solid var(--line);padding:4px 10px;vertical-align:middle;overflow-wrap:anywhere}
+.cy td .cell{display:block;width:100%;min-height:44px;padding:8px;border:1.5px dashed #b9c4cc;border-radius:9px;background:#fff;overflow-wrap:anywhere}
+.cy [aria-pressed=true].cell,.cy [aria-pressed=true].part{background:#ffe9a8;border:1.5px solid #b98900}
+.cy .part{display:block;width:100%;min-height:44px;padding:9px 12px;margin-bottom:7px;border:1.5px dashed #b9c4cc;border-radius:10px;background:#fff;overflow-wrap:anywhere}
+.cy .hit{outline:3px solid var(--good);outline-offset:1px}
+.cy-over{position:fixed;inset:0;background:rgba(16,24,30,.72);display:grid;place-items:center;padding:20px;z-index:500}
+.cy-over .cy-card{max-width:420px}
+.cy-over h2{margin-bottom:8px}
+
+/* feedback and results */
+.cy-fb{border-radius:16px;padding:18px;margin:16px 0;background:var(--mid-bg)}
+.cy-fb.good{background:var(--good-bg)}.cy-fb.bad{background:var(--bad-bg)}
+.cy-fb h3{margin-bottom:6px;color:var(--mid)}.cy-fb.good h3{color:var(--good)}.cy-fb.bad h3{color:var(--bad)}
+.cy-fb p:last-child{margin-bottom:0}
+.cy-fb .each{border-top:1px solid rgba(0,0,0,.09);padding-top:10px;margin-top:10px}
+.cy-score{display:flex;align-items:center;gap:20px;border-radius:20px;padding:24px;background:var(--bad-bg);margin-bottom:22px}
+.cy-score.good{background:var(--good-bg)}
+.cy-score .n{font-family:var(--cy-display);font-size:50px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+.cy-res{padding:16px 0;border-top:1px solid var(--line)}
+.cy-res .h{display:flex;justify-content:space-between;gap:12px;font-weight:700}
+.cy-tag{font-size:14px;font-weight:700;white-space:nowrap;color:var(--mid)}.cy-tag.good{color:var(--good)}.cy-tag.bad{color:var(--bad)}
+.cy-res p{margin:6px 0 0}
+.cy-line{border-left:0;background:var(--cy-soft);border-radius:4px 16px 16px 16px;padding:12px 15px;margin-bottom:9px}
+.cy textarea{width:100%;min-height:74px;padding:11px;border:1.5px solid var(--line);border-radius:12px;font:inherit}
+@media(max-width:560px){
+  .cy{padding:16px 14px 70px}.cy h1{font-size:26px}.cy-top{padding:22px 18px}.cy-rule div{padding:10px;font-size:13px}.cy-rule b{font-size:16px}
+  .cy td,.cy th{padding:4px 6px;font-size:14px}.cy th{padding:9px 6px}.cy td .cell{padding:7px 6px}
+}
+@media(prefers-reduced-motion:no-preference){.cy-stage{animation:cy-in .22s ease-out}@keyframes cy-in{from{opacity:0;transform:translateY(6px)}}}
