@@ -194,7 +194,10 @@
     const status = onbComplete
       ? '<span class="chip chip-ok">Onboarded</span>'
       : '<span class="chip chip-open">Onboarding</span>';
-    const badges = va.badges.filter(b => b.earned)
+    const c = va.cyber;
+    const badges = (c.earned ? '<span class="chip chip-ok" style="margin:0 6px 6px 0">' + c.icon + ' ' + c.label + ' until ' + c.until + '</span>'
+        : c.callDue ? '<span class="chip chip-open" style="margin:0 6px 6px 0">' + c.icon + ' live call due</span>' : '')
+      + va.badges.filter(b => b.earned)
       .map(b => '<span class="chip chip-ok" style="margin-right:6px">' + b.icon + ' ' + b.label + '</span>').join('')
       + va.badges.filter(b => b.awaitingVerification)
       .map(b => '<span class="chip chip-open" style="margin-right:6px">' + b.icon + ' sign-off due</span>').join('');

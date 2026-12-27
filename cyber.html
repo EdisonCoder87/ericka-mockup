@@ -6,11 +6,12 @@
 <title>Cyber Safety | Ericka Portal</title>
 <link rel="stylesheet" href="ericka.css">
 <link rel="stylesheet" href="cyber.css?v=1">
-<style>#cyber{--cy-accent:#6b4aa0;--cy-deep:#2c1f4a;--cy-soft:#ece6f5;--cy-display:Fraunces,Georgia,serif}.cy-out{display:block;max-width:760px;margin:0 auto;padding:18px 18px 0;color:var(--violet);font-weight:700;text-decoration:none}</style>
+<style>#cyber{--cy-accent:#6b4aa0;--cy-deep:#2c1f4a;--cy-soft:#ece6f5;--cy-display:Fraunces,Georgia,serif}.cy-out{display:block;max-width:760px;margin:0 auto;padding:18px 18px 0;color:var(--violet);font-weight:700;text-decoration:none}#badge{max-width:724px;margin:16px auto 0;padding:14px 18px;border-radius:18px;background:#e8f6f6;border:1.5px solid #1f7f83;color:#12464a;font-weight:700;font-size:17px}@media(max-width:760px){#badge{margin:16px 18px 0}}</style>
 </head>
 <body>
 <!-- Lessons, scams and scoring all come from the database (migration 28). Nothing about them belongs in this file. -->
 <a class="cy-out" id="out" href="05_va_home.html">← Portal home</a>
+<div id="badge" role="status" hidden></div>
 <main id="cyber"></main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
@@ -22,6 +23,11 @@
   const s = ericka.requireRole(["va", "admin", "team_lead", "manager"]);
   if (!s) return;
   document.getElementById("out").href = ericka.homeFor(s.role);
+  // Everyone sees their own badge here, managers included.
+  ericka.progressRowsFor(s.id).then(function (rows) {
+    const c = ericka.cyberSafe(rows), el = document.getElementById("badge");
+    if (c.earned) { el.textContent = c.icon + " You are " + c.label + " until " + c.until; el.hidden = false; }
+  }).catch(function () {});
   Cyber.mount(document.getElementById("cyber"), { api: (action, data) => ericka.call("cyber", { p_action: action, p_data: data }) });
 })();
 </script>

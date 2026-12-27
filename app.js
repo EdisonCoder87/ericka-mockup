@@ -879,6 +879,21 @@
     return out;
   }
 
+  // The Cyber Safe badge. Passing the shift is not enough: a manager's live call
+  // signs it off, and it lasts 365 days from that call. The SIA Dental staff
+  // portal shows the same badge by the same rule (cyber.standing in ma-work).
+  const CYBER_MODULE = "a5000000-0000-0000-0000-000000000002";
+  function cyberSafe(rows) {
+    const r = rows && rows.get(CYBER_MODULE);
+    const until = r && r.verified_at ? new Date(new Date(r.verified_at).getTime() + 365 * 864e5) : null;
+    return {
+      icon: "🛡️", label: "Cyber Safe",
+      earned: !!until && until > new Date(),
+      callDue: !!r && !r.verified_at,
+      until: until ? until.toLocaleDateString("en-AU", { month: "short", year: "numeric", timeZone: "Australia/Melbourne" }) : ""
+    };
+  }
+
   // Shared progress summary for a VA (used by client + team boards).
   // Splits onboarding / training / the AI track, and returns the checklist.
   function vaProgress(mods, doneSet, rows) {
@@ -894,9 +909,11 @@
       aiDone:  ai.filter(m => doneSet.has(m.id)).length,  aiTotal:  ai.length,
       // The AI track has its own badges — keep its labels out of the general
       // capability chips so the card doesn't turn into a wall of tags.
-      capabilities: [...new Set(doneMods.filter(m => m.category !== "ai")
+      // Cyber Safety is left out too: it only counts once the badge is earned.
+      capabilities: [...new Set(doneMods.filter(m => m.category !== "ai" && m.id !== CYBER_MODULE)
                                         .map(m => m.capability_label))],
       badges: aiBadges(ai, doneSet, rows),
+      cyber: cyberSafe(rows),
       modules: mods.map(m => {
         const r = rows.get(m.id) || null;
         return {
@@ -1509,7 +1526,7 @@
     shiftHours, isLiveShift, isSafeUrl,
     hoursByDay, openIn, lastOutIn,
     modulesFor, moduleWithSections, progressFor, progressRowsFor, progressRowsForMany,
-    completeModule, quizFor, submitEvidence, verifyEvidence, AI_TIERS,
+    completeModule, quizFor, submitEvidence, verifyEvidence, AI_TIERS, cyberSafe,
     cheatsheetForSite, siteHasCheatsheet, revealCheatsheetNav,
     clientBoard, teamBoard, adminStats, periodsForClient,
     productivityFor, productivityHistory, productivityHistoryForMany,

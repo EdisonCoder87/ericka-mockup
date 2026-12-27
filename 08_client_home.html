@@ -267,7 +267,8 @@
       + '<div class="pbar' + (cls ? ' ' + cls : '') + '"><span style="width:' + pct + '%"></span></div>';
   }
   function badgeChips(va) {
-    return va.badges.map(function (b) {
+    const c = va.cyber;
+    return (c.earned ? '<span class="chip chip-ok" style="margin:0 6px 6px 0">' + c.icon + ' ' + c.label + '</span>' : '') + va.badges.map(function (b) {
       if (b.earned) return '<span class="chip chip-ok" style="margin:0 6px 6px 0">' + b.icon + ' ' + b.label + '</span>';
       if (b.awaitingVerification) return '<span class="chip chip-open" style="margin:0 6px 6px 0">' + b.icon + ' ' + b.label + ' · awaiting sign-off</span>';
       if (b.done) return '<span class="chip" style="background:var(--mist);color:var(--violet-d);margin:0 6px 6px 0">' + b.icon + ' ' + b.label + ' ' + b.done + '/' + b.total + '</span>';
@@ -447,7 +448,7 @@
         + '<div style="font-size:12px;color:var(--grey);margin-top:6px">' + esc(p.period_label || '')
           + (p.updated_at ? ' · entered ' + new Date(p.updated_at).toLocaleDateString('en-AU') : '') + '</div>';
     }
-    const certLine = va.badges.filter(b => b.earned).map(b => b.icon + ' ' + b.label).join(' · ');
+    const certLine = va.badges.concat(va.cyber).filter(b => b.earned).map(b => b.icon + ' ' + b.label).join(' · ');
     document.getElementById('modal-body').innerHTML = ''
       + '<div class="who" style="margin-bottom:4px"><div class="avatar' + (gold?' gold':'') + '">' + initials(va.name) + '</div><b style="font-size:18px">' + esc(va.name) + '</b></div>'
       + '<div style="font-size:13px;color:var(--grey);margin-bottom:6px">' + (gold?'🩺 Medical':'🦷 Dental') + ' · 📍 ' + esc(va.site) + ' · ' + va.modulesDone + ' of ' + va.modulesTotal + ' modules complete</div>'

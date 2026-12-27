@@ -189,6 +189,10 @@
       + t.icon + ' ' + t.label + ' · ' + doneN + ' of ' + set.length + '</span>';
   }).join('');
   document.getElementById('ai-badges').innerHTML = badges;
+  const cyber = ericka.cyberSafe(rows);
+  if (cyber.earned) document.getElementById('onb-cards').insertAdjacentHTML('beforebegin',
+    '<div style="margin-bottom:14px"><span class="chip chip-ok" style="padding:8px 16px;font-size:13px">'
+    + cyber.icon + ' ' + cyber.label + ' until ' + cyber.until + '</span></div>');
 })();
 </script>
 </body>

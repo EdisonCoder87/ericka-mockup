@@ -161,9 +161,15 @@
   });
   if (fullyCertified) {
     const d = latestDate(clinicalDone);
-    document.querySelector('.hero-left > div').insertAdjacentHTML('beforeend',
+    document.getElementById('badge-client').parentNode.insertAdjacentHTML('beforeend',
       '<span class="badge-pill" style="border-color:#4ade80;color:#fff;background:rgba(22,163,74,.32)">'
       + '<span class="dot" style="background:#4ade80"></span> 🏆 Certified' + (d ? ' · ' + d : '') + '</span>');
+  }
+  const cyber = ericka.cyberSafe(rows);
+  if (cyber.earned) {
+    document.getElementById('badge-client').parentNode.insertAdjacentHTML('beforeend',
+      '<span class="badge-pill" id="badge-cyber" style="border-color:#7dd3d8;color:#fff;background:rgba(31,127,131,.42)">'
+      + cyber.icon + ' ' + cyber.label + ' until ' + cyber.until + '</span>');
   }
   const banners = [];
   if (fullyCertified) {
